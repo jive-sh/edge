@@ -1,0 +1,3 @@
+{
+  "extends": "jive-abstract-backend-cloudflare/tsconfig.json"
+}

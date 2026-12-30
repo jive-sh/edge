@@ -1,0 +1,32 @@
+{
+  "$schema": "./package.schema.json",
+  "name": "@jive-sh/edge",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Jive Cloudflare Edge Workers: declarative webhook.api.jive.sh ingress with D1 outbox and retries, immutable <org-uuid>.org.jive.sh proxy, and periodic npm package indexer.",
+  "type": "module",
+  "scripts": {
+    "jive:cicd:build:plan": "jive-backend-cloudflare cicd build-plan",
+    "jive:cicd:build": "jive-backend-cloudflare cicd build",
+    "jive:cicd:audit": "jive-backend-cloudflare cicd audit",
+    "jive:cicd:deploy:plan": "jive-backend-cloudflare cicd deploy-plan",
+    "jive:cicd:upload-artifacts": "jive-backend-cloudflare cicd upload-artifacts",
+    "jive:cicd:deploy": "jive-backend-cloudflare cicd deploy",
+    "dev": "bun x alchemy dev"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
+    "alchemy": "2.0.0-beta.88",
+    "effect": "~4.2.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261227.1",
+    "@types/bun": "^1.5.0",
+    "jive-abstract-backend-cloudflare": "0.2.0",
+    "typescript": "^5.9.3"
+  },
+  "jive": {
+    "cloudflare": {}
+  }
+}
