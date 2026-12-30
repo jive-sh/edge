@@ -1,16 +1,28 @@
 import { describe, expect, test } from "bun:test";
 import * as Alchemist from "alchemy/Alchemist";
-import { Effect, Schema } from "effect";
-import { JIVE_ALCHEMY_OFFLINE_STATE_ENV, PackageJsonSchema, resolveCloudflareConfig, resolveDeploymentName } from "jive-abstract-backend-cloudflare";
+import { Effect, Option, Schema } from "effect";
+import {
+  DEFAULT_D1_READINESS_INTERVAL_MS,
+  DEFAULT_D1_READINESS_TIMEOUT_MS,
+  JIVE_ALCHEMY_OFFLINE_STATE_ENV,
+  JIVE_CLOUDFLARE_D1_READINESS_IDS_ENV,
+  PackageJsonSchema,
+  resolveCloudflareConfig,
+  resolveD1ReadinessConfig,
+  resolveDeploymentName,
+} from "jive-abstract-backend-cloudflare";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 describe("alchemy.run.ts Cloudflare stack", () => {
-  test("resolves jive.cloudflare.deploymentName to jive-edge from package.json", () => {
+  test("configures jive.cloudflare organization, connection, deploymentName, and D1 readiness support in package.json", () => {
     const rawPkg = readFileSync(resolve(import.meta.dir, "..", "package.json"), "utf8");
     const pkg = Schema.decodeUnknownSync(Schema.fromJsonString(PackageJsonSchema))(rawPkg);
     const cloudflare = resolveCloudflareConfig(pkg);
 
+    expect(cloudflare.organization).toEqual(Option.some("jive-sh"));
+    expect(cloudflare.connection).toEqual(Option.some("cloudflare:jd7bbgawdzscjkt4v8ne88b5r98mgeft"));
+    expect(cloudflare.deploymentName).toEqual(Option.some("jive-edge"));
     expect(
       resolveDeploymentName({
         packageName: pkg.name,
@@ -18,6 +30,32 @@ describe("alchemy.run.ts Cloudflare stack", () => {
         environment: "Production",
       }),
     ).toBe("jive-edge");
+
+    const defaultD1Readiness = Effect.runSync(
+      resolveD1ReadinessConfig({
+        cloudflare,
+        environment: "Production",
+        env: {},
+      }),
+    );
+    expect(defaultD1Readiness).toEqual({
+      databaseIds: [],
+      timeoutMs: DEFAULT_D1_READINESS_TIMEOUT_MS,
+      intervalMs: DEFAULT_D1_READINESS_INTERVAL_MS,
+    });
+
+    const envD1Readiness = Effect.runSync(
+      resolveD1ReadinessConfig({
+        cloudflare,
+        environment: "Production",
+        env: { [JIVE_CLOUDFLARE_D1_READINESS_IDS_ENV]: "11111111-2222-3333-4444-555555555555" },
+      }),
+    );
+    expect(envD1Readiness).toEqual({
+      databaseIds: ["11111111-2222-3333-4444-555555555555"],
+      timeoutMs: DEFAULT_D1_READINESS_TIMEOUT_MS,
+      intervalMs: DEFAULT_D1_READINESS_INTERVAL_MS,
+    });
   });
 
   test("plans EdgeDb D1 database and all 3 discovered Workers offline", async () => {
