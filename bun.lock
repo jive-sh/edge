@@ -12,7 +12,7 @@
       "devDependencies": {
         "@cloudflare/workers-types": "^5.20261227.1",
         "@types/bun": "^1.5.0",
-        "jive-abstract-backend-cloudflare": "0.2.0",
+        "jive-abstract-backend-cloudflare": "0.2.1",
         "typescript": "^5.9.3",
       },
     },
@@ -254,17 +254,17 @@
 
     "get-east-asian-width": ["get-east-asian-width@1.7.0", "", {}, "sha512-XjH1AECxf0giL2V1aU8vKyRR2ppRUb5c0EvT7zuJTokQ74bNo52zOtghqdWIqrhUD79fo3x0WfKZdOqxF6LG1Q=="],
 
-    "jive-abstract-backend-cloudflare": ["jive-abstract-backend-cloudflare@0.2.0", "", { "dependencies": { "@alchemy.run/cloudflare": "2.0.0-beta.88", "@effect/platform-bun": "~4.2.0", "@effect/platform-node": "~4.2.0", "alchemy": "2.0.0-beta.88", "effective-modules": "0.3.1-effect4", "jive-abstract-library": "0.34.0" }, "optionalDependencies": { "jive-abstract-backend-cloudflare-darwin-arm64": "npm:jive-abstract-backend-cloudflare@0.2.0-latest-darwin-arm64", "jive-abstract-backend-cloudflare-darwin-x64": "npm:jive-abstract-backend-cloudflare@0.2.0-latest-darwin-x64", "jive-abstract-backend-cloudflare-linux-arm64": "npm:jive-abstract-backend-cloudflare@0.2.0-latest-linux-arm64", "jive-abstract-backend-cloudflare-linux-x64": "npm:jive-abstract-backend-cloudflare@0.2.0-latest-linux-x64", "jive-abstract-backend-cloudflare-windows-x64": "npm:jive-abstract-backend-cloudflare@0.2.0-latest-windows-x64" }, "peerDependencies": { "effect": "~4.2.0", "typescript": "^5.9.3" }, "hasInstallScript": true, "bin": { "jive-backend-cloudflare": "commands/jive-backend-cloudflare" } }, "sha512-mabFCs0C7yXwe708tI11eHn9zHsMFCjgqwA4Gqu9ZrWUjae628+sCMS0m7rgz2UECfWUgANwksWmop10Iu2Jgg=="],
+    "jive-abstract-backend-cloudflare": ["jive-abstract-backend-cloudflare@0.2.1", "", { "dependencies": { "@alchemy.run/cloudflare": "2.0.0-beta.88", "@effect/platform-bun": "~4.2.0", "@effect/platform-node": "~4.2.0", "alchemy": "2.0.0-beta.88", "effective-modules": "0.3.1-effect4", "jive-abstract-library": "0.34.0" }, "optionalDependencies": { "jive-abstract-backend-cloudflare-darwin-arm64": "npm:jive-abstract-backend-cloudflare@0.2.1-latest-darwin-arm64", "jive-abstract-backend-cloudflare-darwin-x64": "npm:jive-abstract-backend-cloudflare@0.2.1-latest-darwin-x64", "jive-abstract-backend-cloudflare-linux-arm64": "npm:jive-abstract-backend-cloudflare@0.2.1-latest-linux-arm64", "jive-abstract-backend-cloudflare-linux-x64": "npm:jive-abstract-backend-cloudflare@0.2.1-latest-linux-x64", "jive-abstract-backend-cloudflare-windows-x64": "npm:jive-abstract-backend-cloudflare@0.2.1-latest-windows-x64" }, "peerDependencies": { "effect": "~4.2.0", "typescript": "^5.9.3" }, "hasInstallScript": true, "bin": { "jive-backend-cloudflare": "commands/jive-backend-cloudflare" } }, "sha512-rLdQ515ftBfHEp4+0QjIdjEx9rwSt1DoArct8ORtAgpZb2fgIQRPzOKelscv4xMkVCq8muXJU9CQ2SePLKu8hw=="],
 
-    "jive-abstract-backend-cloudflare-darwin-arm64": ["jive-abstract-backend-cloudflare@0.2.0-latest-darwin-arm64", "", { "os": "darwin", "cpu": "arm64" }, "sha512-/xbip/Bu5pkRJSu7lCcTZoBno/hoO5QTYKKD3TXN8c4obklpYWqEmgF70j54CBIs94rYhyK4tI0kMzOJnS927Q=="],
+    "jive-abstract-backend-cloudflare-darwin-arm64": ["jive-abstract-backend-cloudflare@0.2.1-latest-darwin-arm64", "", { "os": "darwin", "cpu": "arm64" }, "sha512-3+jW95VbuiE77djjEr9bu3Sl3oKVnR1UacXexFpKmRpiuRBSmlNQi7nxyRlA4retifdueDBWXuZskQVvkNNlGA=="],
 
-    "jive-abstract-backend-cloudflare-darwin-x64": ["jive-abstract-backend-cloudflare@0.2.0-latest-darwin-x64", "", { "os": "darwin", "cpu": "x64" }, "sha512-7dJQIymY5a8VrJca6DrrLUPHoLc2LedtqepdvDBxSsS0t/Pv5c1oWsq0nmGAOAQ+t47wS23zfBbailCPFBdBEQ=="],
+    "jive-abstract-backend-cloudflare-darwin-x64": ["jive-abstract-backend-cloudflare@0.2.1-latest-darwin-x64", "", { "os": "darwin", "cpu": "x64" }, "sha512-aUoOFAHMSnh8U75iOcpUbnbN5XDFDEXPAaSSXUupNeze9ja+NJ4RnwQB/Zrl6rD/l51Nr9Bu4xUOQ8GXhGUDqQ=="],
 
-    "jive-abstract-backend-cloudflare-linux-arm64": ["jive-abstract-backend-cloudflare@0.2.0-latest-linux-arm64", "", { "os": "linux", "cpu": "arm64" }, "sha512-GVw7+cUCEoRKQG++i4ZU3Trq/iaiLOmYl6yeLHx01z6cnbcDeFd3MG1WnBFR4WhIJPKYhm8cWDX9MANBbQCT0w=="],
+    "jive-abstract-backend-cloudflare-linux-arm64": ["jive-abstract-backend-cloudflare@0.2.1-latest-linux-arm64", "", { "os": "linux", "cpu": "arm64" }, "sha512-nvRTw02Yr+w5vXuS0tc19otONwd0GWYxKmYOyLwUElIGQ8Vjm/TepuKxejsT+Nou6T85+wMrQDi3k76PdB/Vrw=="],
 
-    "jive-abstract-backend-cloudflare-linux-x64": ["jive-abstract-backend-cloudflare@0.2.0-latest-linux-x64", "", { "os": "linux", "cpu": "x64" }, "sha512-BDReQrBLk8pqUcVMIvR31a1Qpai6DdxEBNzLJn2/3Gb7vflw/YhLgNr2qGAdllt+00zezLRZ2mipLn/n+DiUtA=="],
+    "jive-abstract-backend-cloudflare-linux-x64": ["jive-abstract-backend-cloudflare@0.2.1-latest-linux-x64", "", { "os": "linux", "cpu": "x64" }, "sha512-X8XTJPCO8oQkGUEwVbj2cHYeVJKVTAsXmRY85fDke565MdVyuMNxeC5jv6tvramNVauEicB5qdl1yuVd6tXoPg=="],
 
-    "jive-abstract-backend-cloudflare-windows-x64": ["jive-abstract-backend-cloudflare@0.2.0-latest-windows-x64", "", { "os": "win32", "cpu": "x64" }, "sha512-7tXFFDOqwo7dlu7MAEUUEse4SNv1aC6HydX0BmZ2bV2SdwouduSHnUe2jPZ0l94NfZS2gE/CU1bDi8cq0jqKqg=="],
+    "jive-abstract-backend-cloudflare-windows-x64": ["jive-abstract-backend-cloudflare@0.2.1-latest-windows-x64", "", { "os": "win32", "cpu": "x64" }, "sha512-aM7Cl5PJI1K8UUCMeOSbyUPyspb+Sq+vCsE6WaqHDLnfb/Mqnf+E9osffCKBL/sH/ETyMDhIGA3pUsK3RKv+Ww=="],
 
     "jive-abstract-library": ["jive-abstract-library@0.34.0", "", { "dependencies": { "@effect/platform-bun": "^4.0.0", "effective-modules": "0.3.1-effect4", "jsonc-parser": "^3.3.1", "typescript7": "npm:typescript@7.1.2" }, "optionalDependencies": { "jive-abstract-library-darwin-arm64": "npm:jive-abstract-library@0.34.0-latest-darwin-arm64", "jive-abstract-library-darwin-x64": "npm:jive-abstract-library@0.34.0-latest-darwin-x64", "jive-abstract-library-linux-arm64": "npm:jive-abstract-library@0.34.0-latest-linux-arm64", "jive-abstract-library-linux-x64": "npm:jive-abstract-library@0.34.0-latest-linux-x64", "jive-abstract-library-windows-x64": "npm:jive-abstract-library@0.34.0-latest-windows-x64" }, "peerDependencies": { "effect": "^4.0.0", "typescript": "^5.9.3" }, "hasInstallScript": true, "bin": { "jive-library": "commands/jive-library" } }, "sha512-PqClL7CqTNn3OepisOXHetHjWN6v0EQYf7flEtX9P6P9gX0WtA9861Yr40iqrkFCBWWNYlLFSk2yhkQH8mNE8A=="],
 

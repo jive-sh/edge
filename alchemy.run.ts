@@ -20,6 +20,7 @@ export default createCloudflareStack(
     const workers = yield* registerDiscoveredWorkers({
       maybeRootDir: Option.none(),
       maybeWorkersDir: Option.none(),
+      mode: "auto",
       workerProps: {
         "webhook-ingress": {
           crons: ["* * * * *"],

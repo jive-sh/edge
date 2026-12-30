@@ -8,21 +8,20 @@ const ORG_UUID = "550e8400-e29b-41d4-a716-446655440000";
 const ROUTES_TOKEN = "routes-secret-token-for-unit-tests";
 
 const GITHUB_DESCRIPTOR_JSON = JSON.stringify({
+  connector: "github",
   edgeVerify: {
-    type: "ip-allowlist-feed",
-    feedUrl: "https://api.github.com/meta",
-    jsonPath: "hooks",
+    kind: "ip-allowlist-feed",
+    url: "https://api.github.com/meta",
+    jsonPath: ["hooks"],
     refreshIntervalSeconds: 3600,
   },
   handshake: {
-    type: "header-equals-ok",
+    kind: "header-equals-ok",
     header: "x-github-event",
-    equals: "ping",
-    responseBody: "ok",
-    status: 200,
+    value: "ping",
   },
-  routingKey: { source: "json", path: "installation.id" },
-  deliveryId: { source: "header", name: "x-github-delivery" },
+  routingKey: { from: "jsonPath", path: ["installation", "id"] },
+  deliveryId: { from: "header", name: "x-github-delivery" },
   maxBodyBytes: 65536,
 });
 

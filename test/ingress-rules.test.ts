@@ -1,20 +1,23 @@
 import { describe, expect, test } from "bun:test";
-import { Option, Result, Schema } from "effect";
+import { Effect, Option, Result, Schema } from "effect";
 import { bytesToBase64, bytesToHex } from "../src/lib/common";
 import {
-  DEFAULT_MAX_BODY_BYTES,
   HARD_MAX_BODY_BYTES,
   type WebhookIngressDescriptor,
   WebhookIngressDescriptorSchema,
   checkBodySize,
+  edgeVerificationRulesOf,
   evaluateHandshake,
-  extractJsonDotPath,
+  extractJsonPath,
   extractKeyValue,
   isIpInCidrs,
+  renderSignedTemplate,
   resolveMaxBodyBytes,
   verifyEd25519Signature,
+  verifyEdgeIngress,
   verifyMtlsClientCert,
 } from "../src/lib/ingress-rules";
+import { createTestEdgeDb } from "./helpers/sqlite-edge-db";
 
 describe("IPv4 and IPv6 CIDR matching", () => {
   test("matches IPv4 addresses within CIDRs and rejects addresses outside", () => {
@@ -62,17 +65,20 @@ describe("Ed25519 signature verification with real Web Crypto keypair", () => {
       throw new Error("Expected CryptoKeyPair from Ed25519 generateKey");
     }
     const rawPublic = new Uint8Array(await crypto.subtle.exportKey("raw", generated.publicKey));
+    const spkiPublic = new Uint8Array(await crypto.subtle.exportKey("spki", generated.publicKey));
     return {
       publicKeyHex: bytesToHex(rawPublic),
+      publicKeyBase64Raw: bytesToBase64(rawPublic),
+      publicKeyBase64Spki: bytesToBase64(spkiPublic),
       privateKey: generated.privateKey,
     };
   }
 
-  test("verifies valid hex and base64 signatures and rejects tampered payloads", async () => {
-    const { publicKeyHex, privateKey } = await generateEd25519Keypair();
+  test("verifies hex, raw-base64, and SPKI-base64 public keys with signedTemplate and rejects stale/tampered payloads", async () => {
+    const { publicKeyHex, publicKeyBase64Raw, publicKeyBase64Spki, privateKey } = await generateEd25519Keypair();
     const rawBody = new TextEncoder().encode('{"type":1,"id":"evt_123"}');
     const timestamp = "1700000000";
-    const signedPayload = new TextEncoder().encode(`${timestamp}{"type":1,"id":"evt_123"}`);
+    const signedPayload = renderSignedTemplate("${timestamp}${body}", timestamp, rawBody);
     const sigBytes = new Uint8Array(await crypto.subtle.sign("Ed25519", privateKey, signedPayload));
 
     const hexHeaders = new Headers({
@@ -82,32 +88,34 @@ describe("Ed25519 signature verification with real Web Crypto keypair", () => {
 
     const validHex = await verifyEd25519Signature({
       config: {
-        type: "ed25519-public-key",
-        publicKeyHex,
+        kind: "ed25519-public-key",
+        publicKey: publicKeyHex,
         signatureHeader: "x-signature-ed25519",
-        signatureFormat: Option.some("hex"),
-        timestampHeader: Option.some("x-signature-timestamp"),
-        maxSkewSeconds: Option.some(300),
+        timestampHeader: "x-signature-timestamp",
+        encoding: "hex",
+        signedTemplate: "${timestamp}${body}",
       },
       headers: hexHeaders,
       rawBody,
       nowMs: 1_700_000_050_000,
+      maybeMaxSkewSeconds: Option.none(),
     });
     expect(validHex).toBe(true);
 
     // Reject expired timestamp outside skew window
     const staleTimestamp = await verifyEd25519Signature({
       config: {
-        type: "ed25519-public-key",
-        publicKeyHex,
+        kind: "ed25519-public-key",
+        publicKey: publicKeyHex,
         signatureHeader: "x-signature-ed25519",
-        signatureFormat: Option.some("hex"),
-        timestampHeader: Option.some("x-signature-timestamp"),
-        maxSkewSeconds: Option.some(60),
+        timestampHeader: "x-signature-timestamp",
+        encoding: "hex",
+        signedTemplate: "${timestamp}${body}",
       },
       headers: hexHeaders,
       rawBody,
       nowMs: 1_700_000_500_000,
+      maybeMaxSkewSeconds: Option.some(60),
     });
     expect(staleTimestamp).toBe(false);
 
@@ -115,36 +123,59 @@ describe("Ed25519 signature verification with real Web Crypto keypair", () => {
     const tamperedBody = new TextEncoder().encode('{"type":2,"id":"evt_123"}');
     const tamperedValid = await verifyEd25519Signature({
       config: {
-        type: "ed25519-public-key",
-        publicKeyHex,
+        kind: "ed25519-public-key",
+        publicKey: publicKeyHex,
         signatureHeader: "x-signature-ed25519",
-        signatureFormat: Option.some("hex"),
-        timestampHeader: Option.some("x-signature-timestamp"),
-        maxSkewSeconds: Option.some(300),
+        timestampHeader: "x-signature-timestamp",
+        encoding: "hex",
+        signedTemplate: "${timestamp}${body}",
       },
       headers: hexHeaders,
       rawBody: tamperedBody,
       nowMs: 1_700_000_050_000,
+      maybeMaxSkewSeconds: Option.none(),
     });
     expect(tamperedValid).toBe(false);
 
-    // Base64 signature without timestamp header
-    const rawBodySig = new Uint8Array(await crypto.subtle.sign("Ed25519", privateKey, rawBody));
-    const base64Headers = new Headers({ "x-sig": bytesToBase64(rawBodySig) });
-    const validBase64 = await verifyEd25519Signature({
+    // Base64 signature + 32-byte raw base64 public key + custom dotted signedTemplate
+    const dottedPayload = renderSignedTemplate("{timestamp}.{body}", timestamp, rawBody);
+    const dottedSig = new Uint8Array(await crypto.subtle.sign("Ed25519", privateKey, dottedPayload));
+    const base64Headers = new Headers({
+      "x-sig": bytesToBase64(dottedSig),
+      "x-ts": timestamp,
+    });
+    const validRawBase64 = await verifyEd25519Signature({
       config: {
-        type: "ed25519-public-key",
-        publicKeyHex,
+        kind: "ed25519-public-key",
+        publicKey: publicKeyBase64Raw,
         signatureHeader: "x-sig",
-        signatureFormat: Option.some("base64"),
-        timestampHeader: Option.none(),
-        maxSkewSeconds: Option.none(),
+        timestampHeader: "x-ts",
+        encoding: "base64",
+        signedTemplate: "{timestamp}.{body}",
       },
       headers: base64Headers,
       rawBody,
       nowMs: 1_700_000_050_000,
+      maybeMaxSkewSeconds: Option.none(),
     });
-    expect(validBase64).toBe(true);
+    expect(validRawBase64).toBe(true);
+
+    // 44-byte SPKI base64 public key
+    const validSpkiBase64 = await verifyEd25519Signature({
+      config: {
+        kind: "ed25519-public-key",
+        publicKey: publicKeyBase64Spki,
+        signatureHeader: "x-sig",
+        timestampHeader: "x-ts",
+        encoding: "base64",
+        signedTemplate: "{timestamp}.{body}",
+      },
+      headers: base64Headers,
+      rawBody,
+      nowMs: 1_700_000_050_000,
+      maybeMaxSkewSeconds: Option.none(),
+    });
+    expect(validSpkiBase64).toBe(true);
   });
 });
 
@@ -205,81 +236,206 @@ describe("mTLS client cert SAN verification", () => {
   });
 });
 
-describe("Handshake evaluation, dot-path extraction, and body-size cap", () => {
+describe("jive-abstract-connector@0.29.0 WebhookIngressDescriptor alignment", () => {
   const baseDescriptor: WebhookIngressDescriptor = {
-    edgeVerify: { type: "ip-allowlist-static", cidrs: ["192.0.2.0/24"] },
+    connector: "github",
+    edgeVerify: { kind: "ip-allowlist-static", cidrs: ["192.0.2.0/24"] },
     handshake: Option.none(),
-    routingKey: { source: "json", path: "installation.id" },
-    deliveryId: { source: "header", name: "x-github-delivery" },
-    maxBodyBytes: Option.none(),
+    routingKey: { from: "jsonPath", path: ["installation", "id"] },
+    deliveryId: { from: "header", name: "x-github-delivery" },
+    maxBodyBytes: 1_048_576,
   };
+
+  test("decodes every jive-abstract-connector@0.29.0 variant and combined edgeVerify array", () => {
+    const combinedRaw = {
+      connector: "discord",
+      edgeVerify: [
+        {
+          kind: "ip-allowlist-feed",
+          url: "https://api.github.com/meta",
+          jsonPath: ["hooks"],
+          refreshIntervalSeconds: 3600,
+        },
+        {
+          kind: "ip-allowlist-static",
+          cidrs: ["192.0.2.0/24", "2001:db8::/32"],
+        },
+        {
+          kind: "mtls-client-cert",
+          allowedSans: ["platform-tls-client.slack.com"],
+        },
+        {
+          kind: "ed25519-public-key",
+          signatureHeader: "X-Signature-Ed25519",
+          timestampHeader: "X-Signature-Timestamp",
+          encoding: "hex",
+          signedTemplate: "${timestamp}${body}",
+          publicKey: "a".repeat(64),
+        },
+      ],
+      handshake: {
+        kind: "json-literal",
+        matchPath: ["type"],
+        matchValue: 1,
+        responseBody: { type: 1 },
+      },
+      routingKey: { from: "jsonPath", path: ["guild_id"] },
+      deliveryId: { from: "header", name: "x-discord-delivery" },
+      maxBodyBytes: 10_485_760,
+    };
+
+    const decoded = Schema.decodeUnknownResult(WebhookIngressDescriptorSchema)(combinedRaw);
+    expect(Result.isSuccess(decoded)).toBe(true);
+    if (Result.isSuccess(decoded)) {
+      expect(decoded.success.connector).toBe("discord");
+      expect(edgeVerificationRulesOf(decoded.success).length).toBe(4);
+      expect(resolveMaxBodyBytes(decoded.success)).toBe(HARD_MAX_BODY_BYTES);
+    }
+  });
+
+  test("rejects legacy/mismatched descriptor field names and invalid values", () => {
+    // Legacy `type` / `feedUrl` / string `jsonPath` / `source` must fail
+    const legacyShape = Schema.decodeUnknownResult(WebhookIngressDescriptorSchema)({
+      edgeVerify: {
+        type: "ip-allowlist-feed",
+        feedUrl: "https://api.github.com/meta",
+        jsonPath: "hooks",
+        refreshIntervalSeconds: 3600,
+      },
+      routingKey: { source: "json", path: "installation.id" },
+      deliveryId: { source: "header", name: "x-github-delivery" },
+    });
+    expect(Result.isFailure(legacyShape)).toBe(true);
+
+    // Non-HTTPS feed URL must fail
+    const insecureFeed = Schema.decodeUnknownResult(WebhookIngressDescriptorSchema)({
+      connector: "github",
+      edgeVerify: {
+        kind: "ip-allowlist-feed",
+        url: "http://insecure.example/meta",
+        jsonPath: ["hooks"],
+        refreshIntervalSeconds: 3600,
+      },
+      routingKey: { from: "jsonPath", path: ["installation", "id"] },
+      deliveryId: { from: "header", name: "x-github-delivery" },
+      maxBodyBytes: 65_536,
+    });
+    expect(Result.isFailure(insecureFeed)).toBe(true);
+
+    // Empty edgeVerify array and > 10 MiB maxBodyBytes must fail
+    const emptyRules = Schema.decodeUnknownResult(WebhookIngressDescriptorSchema)({
+      connector: "github",
+      edgeVerify: [],
+      routingKey: { from: "jsonPath", path: ["installation", "id"] },
+      deliveryId: { from: "header", name: "x-github-delivery" },
+      maxBodyBytes: 65_536,
+    });
+    expect(Result.isFailure(emptyRules)).toBe(true);
+
+    const tooLargeCap = Schema.decodeUnknownResult(WebhookIngressDescriptorSchema)({
+      connector: "github",
+      edgeVerify: { kind: "ip-allowlist-static", cidrs: ["192.0.2.0/24"] },
+      routingKey: { from: "jsonPath", path: ["installation", "id"] },
+      deliveryId: { from: "header", name: "x-github-delivery" },
+      maxBodyBytes: HARD_MAX_BODY_BYTES + 1,
+    });
+    expect(Result.isFailure(tooLargeCap)).toBe(true);
+  });
+
+  test("enforces logical AND across combined edgeVerify rules", async () => {
+    const testDb = createTestEdgeDb();
+    try {
+      const descriptor: WebhookIngressDescriptor = {
+        ...baseDescriptor,
+        edgeVerify: [
+          { kind: "ip-allowlist-static", cidrs: ["192.0.2.0/24"] },
+          { kind: "mtls-client-cert", allowedSans: ["platform-tls-client.slack.com"] },
+        ],
+      };
+
+      const bothPass = await Effect.runPromise(
+        verifyEdgeIngress({
+          db: testDb.db,
+          descriptor,
+          headers: new Headers(),
+          rawBody: new Uint8Array(),
+          maybeClientIp: Option.some("192.0.2.42"),
+          maybeTlsClientAuth: Option.some({
+            certVerified: "SUCCESS",
+            certPresented: Option.some("1"),
+            certSubjectDN: Option.none(),
+            certSubjectAlternativeNames: Option.some("DNS:platform-tls-client.slack.com"),
+          }),
+          nowMs: 1_700_000_000_000,
+        }),
+      );
+      expect(bothPass).toBe(true);
+
+      const missingCert = await Effect.runPromise(
+        verifyEdgeIngress({
+          db: testDb.db,
+          descriptor,
+          headers: new Headers(),
+          rawBody: new Uint8Array(),
+          maybeClientIp: Option.some("192.0.2.42"),
+          maybeTlsClientAuth: Option.none(),
+          nowMs: 1_700_000_000_000,
+        }),
+      );
+      expect(missingCert).toBe(false);
+    } finally {
+      testDb.close();
+    }
+  });
 
   test("evaluates header-equals-ok handshake", async () => {
     const descriptor: WebhookIngressDescriptor = {
       ...baseDescriptor,
       handshake: Option.some({
-        type: "header-equals-ok",
+        kind: "header-equals-ok",
         header: "x-github-event",
-        equals: "ping",
-        responseBody: Option.some("pong"),
-        status: Option.some(200),
+        value: "ping",
       }),
     };
     const maybeMatched = evaluateHandshake(descriptor, new Headers({ "x-github-event": "ping" }), Option.none());
     expect(Option.isSome(maybeMatched)).toBe(true);
     if (Option.isSome(maybeMatched)) {
       expect(maybeMatched.value.status).toBe(200);
-      expect(await maybeMatched.value.text()).toBe("pong");
+      expect(await maybeMatched.value.text()).toBe("ok");
     }
 
     const maybeIgnored = evaluateHandshake(descriptor, new Headers({ "x-github-event": "push" }), Option.none());
     expect(Option.isNone(maybeIgnored)).toBe(true);
   });
 
-  test("evaluates json-field-echo handshake (JSON field and plain text modes)", async () => {
-    const jsonModeDescriptor: WebhookIngressDescriptor = {
+  test("evaluates json-field-echo handshake", async () => {
+    const descriptor: WebhookIngressDescriptor = {
       ...baseDescriptor,
       handshake: Option.some({
-        type: "json-field-echo",
-        matchField: "type",
-        matchEquals: "url_verification",
-        echoField: "challenge",
-        responseField: Option.some("challenge"),
+        kind: "json-field-echo",
+        matchPath: ["type"],
+        matchValue: "url_verification",
+        echoPath: ["challenge"],
       }),
     };
-    const maybeJsonResp = evaluateHandshake(jsonModeDescriptor, new Headers(), Option.some({ type: "url_verification", challenge: "chal_abc123" }));
-    expect(Option.isSome(maybeJsonResp)).toBe(true);
-    if (Option.isSome(maybeJsonResp)) {
-      expect(maybeJsonResp.value.status).toBe(200);
-      expect(await maybeJsonResp.value.json()).toEqual({ challenge: "chal_abc123" });
+    const maybeResp = evaluateHandshake(descriptor, new Headers(), Option.some({ type: "url_verification", challenge: "chal_abc123" }));
+    expect(Option.isSome(maybeResp)).toBe(true);
+    if (Option.isSome(maybeResp)) {
+      expect(maybeResp.value.status).toBe(200);
+      expect(await maybeResp.value.text()).toBe("chal_abc123");
     }
 
-    const plainModeDescriptor: WebhookIngressDescriptor = {
-      ...baseDescriptor,
-      handshake: Option.some({
-        type: "json-field-echo",
-        matchField: "type",
-        matchEquals: "url_verification",
-        echoField: "challenge",
-        responseField: Option.none(),
-      }),
-    };
-    const maybePlainResp = evaluateHandshake(plainModeDescriptor, new Headers(), Option.some({ type: "url_verification", challenge: "chal_plain" }));
-    expect(Option.isSome(maybePlainResp)).toBe(true);
-    if (Option.isSome(maybePlainResp)) {
-      expect(await maybePlainResp.value.text()).toBe("chal_plain");
-    }
+    expect(Option.isNone(evaluateHandshake(descriptor, new Headers(), Option.some({ type: "event_callback" })))).toBe(true);
   });
 
   test("evaluates json-literal handshake", async () => {
     const descriptor: WebhookIngressDescriptor = {
       ...baseDescriptor,
       handshake: Option.some({
-        type: "json-literal",
-        matchField: "type",
-        matchEquals: 1,
-        responseJson: { type: 1 },
-        status: Option.some(200),
+        kind: "json-literal",
+        matchPath: ["type"],
+        matchValue: 1,
+        responseBody: { type: 1 },
       }),
     };
     const maybeResp = evaluateHandshake(descriptor, new Headers(), Option.some({ type: 1 }));
@@ -291,37 +447,26 @@ describe("Handshake evaluation, dot-path extraction, and body-size cap", () => {
     expect(Option.isNone(evaluateHandshake(descriptor, new Headers(), Option.some({ type: 2 })))).toBe(true);
   });
 
-  test("extracts nested JSON dot paths safely and blocks prototype pollution segments", () => {
+  test("extracts nested JSON path segments safely and blocks prototype pollution segments", () => {
     const payload = {
       installation: { id: 42019 },
       events: [{ delivery: { uuid: "del-99" } }],
     };
-    expect(extractJsonDotPath(payload, "installation.id")).toEqual(Option.some(42019));
-    expect(extractJsonDotPath(payload, "events.0.delivery.uuid")).toEqual(Option.some("del-99"));
-    expect(extractJsonDotPath(payload, "installation.missing")).toEqual(Option.none());
-    expect(extractJsonDotPath(payload, "__proto__.polluted")).toEqual(Option.none());
-    expect(extractJsonDotPath(payload, "constructor.prototype")).toEqual(Option.none());
+    expect(extractJsonPath(payload, ["installation", "id"])).toEqual(Option.some(42019));
+    expect(extractJsonPath(payload, ["events", "0", "delivery", "uuid"])).toEqual(Option.some("del-99"));
+    expect(extractJsonPath(payload, ["installation", "missing"])).toEqual(Option.none());
+    expect(extractJsonPath(payload, ["__proto__", "polluted"])).toEqual(Option.none());
+    expect(extractJsonPath(payload, ["constructor", "prototype"])).toEqual(Option.none());
 
-    expect(extractKeyValue({ source: "json", path: "installation.id" }, new Headers(), Option.some(payload))).toEqual(Option.some("42019"));
-    expect(extractKeyValue({ source: "header", name: "x-delivery" }, new Headers({ "x-delivery": " d-1 " }), Option.none())).toEqual(Option.some("d-1"));
+    expect(extractKeyValue({ from: "jsonPath", path: ["installation", "id"] }, new Headers(), Option.some(payload))).toEqual(Option.some("42019"));
+    expect(extractKeyValue({ from: "header", name: "x-delivery" }, new Headers({ "x-delivery": " d-1 " }), Option.none())).toEqual(Option.some("d-1"));
   });
 
-  test("enforces body-size caps and schema validation", () => {
-    expect(resolveMaxBodyBytes(baseDescriptor)).toBe(DEFAULT_MAX_BODY_BYTES);
+  test("enforces body-size caps up to 10 MiB", () => {
+    expect(resolveMaxBodyBytes(baseDescriptor)).toBe(1_048_576);
     expect(checkBodySize(new Uint8Array(1024), 1024)).toBe(true);
     expect(checkBodySize(new Uint8Array(1025), 1024)).toBe(false);
+    expect(checkBodySize(new Uint8Array(HARD_MAX_BODY_BYTES), HARD_MAX_BODY_BYTES)).toBe(true);
     expect(checkBodySize(new Uint8Array(HARD_MAX_BODY_BYTES + 1), HARD_MAX_BODY_BYTES + 100)).toBe(false);
-
-    const invalid = Schema.decodeUnknownResult(WebhookIngressDescriptorSchema)({
-      edgeVerify: {
-        type: "ip-allowlist-feed",
-        feedUrl: "http://insecure.example/meta",
-        jsonPath: "hooks",
-        refreshIntervalSeconds: 3600,
-      },
-      routingKey: { source: "json", path: "installation.id" },
-      deliveryId: { source: "header", name: "x-github-delivery" },
-    });
-    expect(Result.isFailure(invalid)).toBe(true);
   });
 });

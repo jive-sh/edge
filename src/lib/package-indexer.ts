@@ -1,7 +1,13 @@
 import { Array as Arr, Effect, Option, Predicate, Result, Schema, pipe } from "effect";
-import { type EdgeFetch, base64ToUtf8, isValidConnectorSlug, utf8ToBase64 } from "./common";
+import { type EdgeFetch, base64ToUtf8, utf8ToBase64 } from "./common";
 import type { EdgeDb } from "./d1";
-import { type IpAllowlistFeedVerify, type WebhookIngressDescriptor, WebhookIngressDescriptorSchema, extractJsonDotPath } from "./ingress-rules";
+import {
+  type IpAllowlistFeedVerify,
+  type WebhookIngressDescriptor,
+  WebhookIngressDescriptorSchema,
+  edgeVerificationRulesOf,
+  extractJsonPath,
+} from "./ingress-rules";
 
 /** Public npm replication endpoint walked by the Jive package indexer. */
 export const DEFAULT_NPM_REPLICATION_URL = "https://replicate.npmjs.com/registry/_all_docs";
@@ -214,44 +220,19 @@ export function walkAllJivePackageNames(
   });
 }
 
-function extractRawWebhookIngress(maybeJive: Option.Option<unknown>): {
-  readonly maybeConnectorSlug: Option.Option<string>;
-  readonly maybeRawIngress: Option.Option<unknown>;
-} {
+function extractRawWebhookIngress(maybeJive: Option.Option<unknown>): Option.Option<unknown> {
   if (Option.isNone(maybeJive) || !Predicate.isObject(maybeJive.value)) {
-    return { maybeConnectorSlug: Option.none(), maybeRawIngress: Option.none() };
+    return Option.none();
   }
   const jiveBlock = maybeJive.value;
   if (!Object.hasOwn(jiveBlock, "connector")) {
-    return { maybeConnectorSlug: Option.none(), maybeRawIngress: Option.none() };
+    return Option.none();
   }
   const connectorBlock = jiveBlock["connector"];
-  if (!Predicate.isObject(connectorBlock)) {
-    return { maybeConnectorSlug: Option.none(), maybeRawIngress: Option.none() };
+  if (!Predicate.isObject(connectorBlock) || !Object.hasOwn(connectorBlock, "webhookIngress")) {
+    return Option.none();
   }
-  let maybeConnectorSlug: Option.Option<string> = Option.none();
-  const maybeSlugCandidate = Option.orElse(Object.hasOwn(connectorBlock, "slug") ? Option.fromUndefinedOr(connectorBlock["slug"]) : Option.none(), () =>
-    Object.hasOwn(connectorBlock, "name") ? Option.fromUndefinedOr(connectorBlock["name"]) : Option.none(),
-  );
-  if (Option.isSome(maybeSlugCandidate) && typeof maybeSlugCandidate.value === "string" && isValidConnectorSlug(maybeSlugCandidate.value)) {
-    maybeConnectorSlug = Option.some(maybeSlugCandidate.value);
-  }
-  const maybeRawIngress = Object.hasOwn(connectorBlock, "webhookIngress") ? Option.fromNullishOr(connectorBlock["webhookIngress"]) : Option.none();
-  return { maybeConnectorSlug, maybeRawIngress };
-}
-
-function deriveConnectorSlug(packageName: string, maybeExplicitSlug: Option.Option<string>): Option.Option<string> {
-  if (Option.isSome(maybeExplicitSlug) && isValidConnectorSlug(maybeExplicitSlug.value)) {
-    return maybeExplicitSlug;
-  }
-  const prefix = "jive-connector-";
-  if (packageName.startsWith(prefix)) {
-    const derived = packageName.slice(prefix.length);
-    if (isValidConnectorSlug(derived)) {
-      return Option.some(derived);
-    }
-  }
-  return Option.none();
+  return Option.fromNullishOr(connectorBlock["webhookIngress"]);
 }
 
 /** Builds a deterministic, sorted JSON string for `jive-sh/package-index/index.json`. */
@@ -309,8 +290,8 @@ export function syncIpAllowlistFeeds(input: {
   return Effect.gen(function* () {
     const uniqueFeeds = new Map<string, IpAllowlistFeedVerify>();
     for (const feed of input.feeds) {
-      if (!uniqueFeeds.has(feed.feedUrl)) {
-        uniqueFeeds.set(feed.feedUrl, feed);
+      if (!uniqueFeeds.has(feed.url)) {
+        uniqueFeeds.set(feed.url, feed);
       }
     }
 
@@ -320,7 +301,7 @@ export function syncIpAllowlistFeeds(input: {
     for (const feed of uniqueFeeds.values()) {
       const maybeCached = yield* input.db.queryFirst(
         "SELECT fetched_at, refresh_interval_seconds FROM ip_allowlist_cache WHERE feed_url = ?",
-        [feed.feedUrl],
+        [feed.url],
         IpCacheTimestampRowSchema,
       );
       if (Option.isSome(maybeCached)) {
@@ -334,7 +315,7 @@ export function syncIpAllowlistFeeds(input: {
       const fetchOutcome = yield* pipe(
         Effect.tryPromise({
           try: async () => {
-            const response = await input.fetchFn(feed.feedUrl, {
+            const response = await input.fetchFn(feed.url, {
               method: "GET",
               headers: {
                 accept: "application/json",
@@ -354,14 +335,14 @@ export function syncIpAllowlistFeeds(input: {
       );
 
       if (!fetchOutcome.ok) {
-        errors.push({ feedUrl: feed.feedUrl, reason: fetchOutcome.reason });
+        errors.push({ feedUrl: feed.url, reason: fetchOutcome.reason });
         continue;
       }
 
-      const maybeExtracted = extractJsonDotPath(fetchOutcome.json, feed.jsonPath);
+      const maybeExtracted = extractJsonPath(fetchOutcome.json, feed.jsonPath);
       const maybeCidrs = Option.flatMap(maybeExtracted, (value) => Schema.decodeUnknownOption(Schema.Array(Schema.NonEmptyString))(value));
       if (Option.isNone(maybeCidrs)) {
-        errors.push({ feedUrl: feed.feedUrl, reason: `Feed JSON path "${feed.jsonPath}" did not yield a string array` });
+        errors.push({ feedUrl: feed.url, reason: `Feed JSON path "${feed.jsonPath.join(".")}" did not yield a string array` });
         continue;
       }
 
@@ -373,7 +354,7 @@ export function syncIpAllowlistFeeds(input: {
            cidrs_json = excluded.cidrs_json,
            fetched_at = excluded.fetched_at,
            refresh_interval_seconds = excluded.refresh_interval_seconds`,
-        [feed.feedUrl, cidrsJson, input.nowMs, feed.refreshIntervalSeconds],
+        [feed.url, cidrsJson, input.nowMs, feed.refreshIntervalSeconds],
       );
       refreshed++;
     }
@@ -510,7 +491,7 @@ export function runPackageIndexCycle(config: PackageIndexCycleConfig): Effect.Ef
         continue;
       }
       const manifest = maybeManifest.value;
-      const { maybeConnectorSlug, maybeRawIngress } = extractRawWebhookIngress(manifest.jive);
+      const maybeRawIngress = extractRawWebhookIngress(manifest.jive);
 
       let hasValidIngress = false;
       if (Option.isSome(maybeRawIngress)) {
@@ -521,28 +502,22 @@ export function runPackageIndexCycle(config: PackageIndexCycleConfig): Effect.Ef
             reason: decodedDescriptor.failure.message,
           });
         } else {
-          const maybeSlug = deriveConnectorSlug(packageName, maybeConnectorSlug);
-          if (Option.isNone(maybeSlug)) {
-            invalidDescriptors.push({
-              packageName,
-              reason: "Unable to derive a valid connector slug for webhookIngress descriptor",
-            });
-          } else {
-            const descriptor: WebhookIngressDescriptor = decodedDescriptor.success;
-            yield* config.db.execute(
-              `INSERT INTO connector_ingress_rules (connector, descriptor_json, package_name, package_version, updated_at)
-               VALUES (?, ?, ?, ?, ?)
-               ON CONFLICT (connector) DO UPDATE SET
-                 descriptor_json = excluded.descriptor_json,
-                 package_name = excluded.package_name,
-                 package_version = excluded.package_version,
-                 updated_at = excluded.updated_at`,
-              [maybeSlug.value, JSON.stringify(maybeRawIngress.value), manifest.name, manifest.version, config.nowMs],
-            );
-            rulesUpserted++;
-            hasValidIngress = true;
-            if (descriptor.edgeVerify.type === "ip-allowlist-feed") {
-              declaredFeeds.push(descriptor.edgeVerify);
+          const descriptor: WebhookIngressDescriptor = decodedDescriptor.success;
+          yield* config.db.execute(
+            `INSERT INTO connector_ingress_rules (connector, descriptor_json, package_name, package_version, updated_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT (connector) DO UPDATE SET
+               descriptor_json = excluded.descriptor_json,
+               package_name = excluded.package_name,
+               package_version = excluded.package_version,
+               updated_at = excluded.updated_at`,
+            [descriptor.connector, JSON.stringify(maybeRawIngress.value), manifest.name, manifest.version, config.nowMs],
+          );
+          rulesUpserted++;
+          hasValidIngress = true;
+          for (const rule of edgeVerificationRulesOf(descriptor)) {
+            if (rule.kind === "ip-allowlist-feed") {
+              declaredFeeds.push(rule);
             }
           }
         }
@@ -562,8 +537,12 @@ export function runPackageIndexCycle(config: PackageIndexCycleConfig): Effect.Ef
     const existingRules = yield* config.db.queryAll("SELECT connector, descriptor_json FROM connector_ingress_rules", [], ExistingRuleRowSchema);
     for (const ruleRow of existingRules) {
       const maybeDecoded = Schema.decodeUnknownOption(Schema.fromJsonString(WebhookIngressDescriptorSchema))(ruleRow.descriptor_json);
-      if (Option.isSome(maybeDecoded) && maybeDecoded.value.edgeVerify.type === "ip-allowlist-feed") {
-        declaredFeeds.push(maybeDecoded.value.edgeVerify);
+      if (Option.isSome(maybeDecoded)) {
+        for (const rule of edgeVerificationRulesOf(maybeDecoded.value)) {
+          if (rule.kind === "ip-allowlist-feed") {
+            declaredFeeds.push(rule);
+          }
+        }
       }
     }
 

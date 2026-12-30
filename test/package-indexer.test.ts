@@ -12,19 +12,23 @@ import {
 import { createTestEdgeDb } from "./helpers/sqlite-edge-db";
 
 const VALID_GITHUB_INGRESS = {
-  edgeVerify: {
-    type: "ip-allowlist-feed",
-    feedUrl: "https://api.github.com/meta",
-    jsonPath: "hooks",
-    refreshIntervalSeconds: 3600,
-  },
+  connector: "github",
+  edgeVerify: [
+    {
+      kind: "ip-allowlist-feed",
+      url: "https://api.github.com/meta",
+      jsonPath: ["hooks"],
+      refreshIntervalSeconds: 3600,
+    },
+  ],
   handshake: {
-    type: "header-equals-ok",
+    kind: "header-equals-ok",
     header: "x-github-event",
-    equals: "ping",
+    value: "ping",
   },
-  routingKey: { source: "json", path: "installation.id" },
-  deliveryId: { source: "header", name: "x-github-delivery" },
+  routingKey: { from: "jsonPath", path: ["installation", "id"] },
+  deliveryId: { from: "header", name: "x-github-delivery" },
+  maxBodyBytes: 1_048_576,
 };
 
 describe("package-indexer Worker logic", () => {
@@ -55,7 +59,8 @@ describe("package-indexer Worker logic", () => {
           description: "GitHub connector",
           jive: {
             connector: {
-              slug: "github",
+              identity: "githubIdentity",
+              component: "github",
               webhookIngress: VALID_GITHUB_INGRESS,
             },
           },
@@ -67,12 +72,16 @@ describe("package-indexer Worker logic", () => {
           jive: {
             connector: {
               webhookIngress: {
+                connector: "broken",
                 edgeVerify: {
-                  type: "ip-allowlist-feed",
-                  feedUrl: "http://not-https.example/feed",
-                  jsonPath: "hooks",
+                  kind: "ip-allowlist-feed",
+                  url: "http://not-https.example/feed",
+                  jsonPath: ["hooks"],
                   refreshIntervalSeconds: -5,
                 },
+                routingKey: { from: "jsonPath", path: ["id"] },
+                deliveryId: { from: "header", name: "x-delivery-id" },
+                maxBodyBytes: 65_536,
               },
             },
           },
