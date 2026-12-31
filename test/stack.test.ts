@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import * as Alchemist from "alchemy/Alchemist";
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option, Record, Schema } from "effect";
 import {
   DEFAULT_D1_READINESS_INTERVAL_MS,
   DEFAULT_D1_READINESS_TIMEOUT_MS,
@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 describe("alchemy.run.ts Cloudflare stack", () => {
-  test("configures jive.cloudflare organization, connection, deploymentName, and D1 readiness support in package.json", () => {
+  test("configures jive.cloudflare organization, connection, deploymentName, Production adopt, and D1 readiness support in package.json", () => {
     const rawPkg = readFileSync(resolve(import.meta.dir, "..", "package.json"), "utf8");
     const pkg = Schema.decodeUnknownSync(Schema.fromJsonString(PackageJsonSchema))(rawPkg);
     const cloudflare = resolveCloudflareConfig(pkg);
@@ -23,6 +23,8 @@ describe("alchemy.run.ts Cloudflare stack", () => {
     expect(cloudflare.organization).toEqual(Option.some("jive-sh"));
     expect(cloudflare.connection).toEqual(Option.some("cloudflare:jd7bbgawdzscjkt4v8ne88b5r98mgeft"));
     expect(cloudflare.deploymentName).toEqual(Option.some("jive-edge"));
+    const maybeProdAdopt = Option.flatMap(cloudflare.environments, (envs) => Option.flatMap(Record.get(envs, "Production"), (cfg) => cfg.adopt));
+    expect(maybeProdAdopt).toEqual(Option.some(true));
     expect(
       resolveDeploymentName({
         packageName: pkg.name,
@@ -58,7 +60,7 @@ describe("alchemy.run.ts Cloudflare stack", () => {
     });
   });
 
-  test("plans EdgeDb D1 database and all 3 discovered Workers offline", async () => {
+  test("plans EdgeDb D1 database and the unified jive-edge Worker offline", async () => {
     process.env[JIVE_ALCHEMY_OFFLINE_STATE_ENV] = "1";
     const entrypoint = resolve(import.meta.dir, "..", "alchemy.run.ts");
     const planned = await Effect.runPromise(
@@ -74,6 +76,6 @@ describe("alchemy.run.ts Cloudflare stack", () => {
     );
 
     expect(planned.stack).toEqual({ name: "jive-edge", stage: "test" });
-    expect(planned.resources.map((resource) => resource.fqn).sort()).toEqual(["EdgeDb", "OrgProxy", "PackageIndexer", "WebhookIngress"]);
+    expect(planned.resources.map((resource) => resource.fqn).sort()).toEqual(["EdgeDb", "JiveEdge"]);
   });
 });

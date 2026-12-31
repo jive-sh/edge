@@ -1,6 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Config, Effect, Option } from "effect";
 import { createCloudflareStack, registerDiscoveredWorkers } from "jive-abstract-backend-cloudflare";
+import { OUTBOX_DRAIN_CRON, PACKAGE_INDEXER_CRON } from "./src/workers/jive-edge";
 
 export default createCloudflareStack(
   "jive-edge",
@@ -22,29 +23,17 @@ export default createCloudflareStack(
       maybeWorkersDir: Option.none(),
       mode: "auto",
       workerProps: {
-        "webhook-ingress": {
-          crons: ["* * * * *"],
-          env: {
-            DB: db,
-            ORG_DOMAIN_SUFFIX: orgDomainSuffix,
-            ...(Option.isSome(maybeRoutesToken) ? { EDGE_ROUTES_TOKEN: maybeRoutesToken.value } : {}),
-          },
-        },
-        "org-proxy": {
+        "jive-edge": {
+          name: "jive-edge",
+          crons: [OUTBOX_DRAIN_CRON, PACKAGE_INDEXER_CRON],
           env: {
             DB: db,
             ORG_DOMAIN_SUFFIX: orgDomainSuffix,
             JIVE_SERVER_ORIGIN: jiveServerOrigin,
-            ...(Option.isSome(maybeInternalToken) ? { EDGE_INTERNAL_TOKEN: maybeInternalToken.value } : {}),
-          },
-        },
-        "package-indexer": {
-          crons: ["*/15 * * * *"],
-          env: {
-            DB: db,
             PACKAGE_INDEX_REPO: packageIndexRepo,
-            ...(Option.isSome(maybeGithubToken) ? { GITHUB_TOKEN: maybeGithubToken.value } : {}),
+            ...(Option.isSome(maybeRoutesToken) ? { EDGE_ROUTES_TOKEN: maybeRoutesToken.value } : {}),
             ...(Option.isSome(maybeInternalToken) ? { EDGE_INTERNAL_TOKEN: maybeInternalToken.value } : {}),
+            ...(Option.isSome(maybeGithubToken) ? { GITHUB_TOKEN: maybeGithubToken.value } : {}),
           },
         },
       },

@@ -2,7 +2,9 @@
 
 Cloudflare Edge Workers for Jive, built on [`jive-abstract-backend-cloudflare`](https://github.com/jive-sh/jive-abstract-backend-cloudflare) and Alchemy (`2.0.0-beta.88`).
 
-## Workers (`src/workers/`)
+## Unified Worker (`src/workers/jive-edge.ts` & `src/handlers/`)
+
+Deploys as a single Cloudflare Worker (`jive-edge`, matching the Jive `deployment:jive-edge` grant) that dispatches `fetch` by hostname/path and `scheduled` by `controller.cron` across three modular handlers in `src/handlers/`:
 
 - **`webhook-ingress`** (`webhook.api.jive.sh`):
   - `POST /<connector>`: Declarative, secret-free edge verification (`ip-allowlist-feed`, `ip-allowlist-static`, `mtls-client-cert`, `ed25519-public-key`), body-size capping, optional edge handshakes (`header-equals-ok`, `json-field-echo`, `json-literal`), lookup by `(connector, routing_key)` → immutable `org_uuid`, durable D1 outbox enqueue (deduplicated on `(connector, delivery_id)`), and immediate delivery attempt to `https://<org_uuid>.org.jive.sh/connectors/<connector_mount>/webhook`.
