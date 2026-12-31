@@ -13,9 +13,15 @@ import {
 /** Runtime environment bindings provided to the `package-indexer` handler. */
 export interface PackageIndexerWorkerEnv {
   readonly DB: D1Database;
+  readonly PACKAGE_INDEX_GITHUB_TOKEN: unknown;
   readonly GITHUB_TOKEN: unknown;
   readonly PACKAGE_INDEX_REPO: unknown;
   readonly EDGE_INTERNAL_TOKEN: unknown;
+}
+
+/** Resolves the GitHub token for committing `jive-sh/package-index`, preferring `PACKAGE_INDEX_GITHUB_TOKEN` over `GITHUB_TOKEN`. */
+export function resolvePackageIndexGithubToken(env: Pick<PackageIndexerWorkerEnv, "PACKAGE_INDEX_GITHUB_TOKEN" | "GITHUB_TOKEN">): Option.Option<string> {
+  return Option.orElse(readNonEmptyEnvString(env.PACKAGE_INDEX_GITHUB_TOKEN), () => readNonEmptyEnvString(env.GITHUB_TOKEN));
 }
 
 function buildCycleConfig(env: PackageIndexerWorkerEnv, nowMs: number) {
@@ -27,7 +33,7 @@ function buildCycleConfig(env: PackageIndexerWorkerEnv, nowMs: number) {
     registryUrl: DEFAULT_NPM_REGISTRY_URL,
     githubApiUrl: DEFAULT_GITHUB_API_URL,
     packageIndexRepo: Option.getOrElse(readNonEmptyEnvString(env.PACKAGE_INDEX_REPO), () => DEFAULT_PACKAGE_INDEX_REPO),
-    maybeGithubToken: readNonEmptyEnvString(env.GITHUB_TOKEN),
+    maybeGithubToken: resolvePackageIndexGithubToken(env),
   };
 }
 

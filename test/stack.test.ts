@@ -78,4 +78,11 @@ describe("alchemy.run.ts Cloudflare stack", () => {
     expect(planned.stack).toEqual({ name: "jive-edge", stage: "test" });
     expect(planned.resources.map((resource) => resource.fqn).sort()).toEqual(["EdgeDb", "JiveEdge"]);
   });
+
+  test("initial D1 migration declares all five edge tables idempotently", () => {
+    const sql = readFileSync(resolve(import.meta.dir, "..", "migrations", "0001_initial.sql"), "utf8");
+    for (const table of ["connector_ingress_rules", "ip_allowlist_cache", "webhook_routes", "webhook_outbox", "org_origins"]) {
+      expect(sql).toContain(`CREATE TABLE IF NOT EXISTS ${table}`);
+    }
+  });
 });

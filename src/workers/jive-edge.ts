@@ -51,6 +51,20 @@ export function resolveJiveEdgeCronTarget(cron: string): "package-indexer" | "we
   return cron === PACKAGE_INDEXER_CRON ? "package-indexer" : "webhook-ingress";
 }
 
+/** Non-sensitive payload returned by `GET /health` for live deploy verification. */
+export const JIVE_EDGE_HEALTH_BODY = {
+  ok: true,
+  service: "jive-edge",
+  status: "ok",
+  worker: "jive-edge",
+  handlers: ["webhook-ingress", "org-proxy", "package-indexer"],
+} as const;
+
+/** Builds the non-sensitive `GET /health` JSON response for live deploy verification. */
+export function buildJiveEdgeHealthResponse(): Response {
+  return jsonResponse(JIVE_EDGE_HEALTH_BODY, 200);
+}
+
 /** Dispatches an HTTP request to `org-proxy`, `package-indexer`, or `webhook-ingress`. */
 export async function handleJiveEdgeFetch(request: Request, env: JiveEdgeWorkerEnv, ctx: ExecutionContext): Promise<Response> {
   const orgDomainSuffix = Option.getOrElse(readNonEmptyEnvString(env.ORG_DOMAIN_SUFFIX), () => DEFAULT_ORG_DOMAIN_SUFFIX);
@@ -59,7 +73,7 @@ export async function handleJiveEdgeFetch(request: Request, env: JiveEdgeWorkerE
     return handleOrgProxyFetch(request, env);
   }
   if (target === "health") {
-    return jsonResponse({ status: "ok", worker: "jive-edge", handlers: ["webhook-ingress", "org-proxy", "package-indexer"] }, 200);
+    return buildJiveEdgeHealthResponse();
   }
   if (target === "package-indexer") {
     return handlePackageIndexerFetch(request, env);

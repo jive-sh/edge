@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { OUTBOX_DRAIN_CRON, PACKAGE_INDEXER_CRON, resolveJiveEdgeCronTarget, resolveJiveEdgeRoute } from "../src/workers/jive-edge";
+import { Option } from "effect";
+import { resolvePackageIndexGithubToken } from "../src/handlers/package-indexer";
+import {
+  JIVE_EDGE_HEALTH_BODY,
+  OUTBOX_DRAIN_CRON,
+  PACKAGE_INDEXER_CRON,
+  buildJiveEdgeHealthResponse,
+  resolveJiveEdgeCronTarget,
+  resolveJiveEdgeRoute,
+} from "../src/workers/jive-edge";
 
 describe("unified jive-edge Worker dispatch", () => {
   test("routes *.org.jive.sh hostnames to org-proxy", () => {
@@ -25,8 +34,24 @@ describe("unified jive-edge Worker dispatch", () => {
     expect(resolveJiveEdgeRoute(new Request("https://webhook.api.jive.sh/routes", { method: "PUT" }))).toBe("webhook-ingress");
   });
 
+  test("returns a non-sensitive GET /health payload", async () => {
+    const response = buildJiveEdgeHealthResponse();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(JIVE_EDGE_HEALTH_BODY);
+    expect(JIVE_EDGE_HEALTH_BODY.ok).toBe(true);
+    expect(JIVE_EDGE_HEALTH_BODY.service).toBe("jive-edge");
+  });
+
   test("routes scheduled triggers by cron expression", () => {
+    expect(OUTBOX_DRAIN_CRON).toBe("* * * * *");
+    expect(PACKAGE_INDEXER_CRON).toBe("*/15 * * * *");
     expect(resolveJiveEdgeCronTarget(PACKAGE_INDEXER_CRON)).toBe("package-indexer");
     expect(resolveJiveEdgeCronTarget(OUTBOX_DRAIN_CRON)).toBe("webhook-ingress");
+  });
+
+  test("resolves PACKAGE_INDEX_GITHUB_TOKEN with fallback to GITHUB_TOKEN", () => {
+    expect(resolvePackageIndexGithubToken({ PACKAGE_INDEX_GITHUB_TOKEN: "pat-primary", GITHUB_TOKEN: "pat-legacy" })).toEqual(Option.some("pat-primary"));
+    expect(resolvePackageIndexGithubToken({ PACKAGE_INDEX_GITHUB_TOKEN: "   ", GITHUB_TOKEN: "pat-legacy" })).toEqual(Option.some("pat-legacy"));
+    expect(resolvePackageIndexGithubToken({ PACKAGE_INDEX_GITHUB_TOKEN: "", GITHUB_TOKEN: "" })).toEqual(Option.none());
   });
 });
