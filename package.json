@@ -1,7 +1,7 @@
 {
   "$schema": "./package.schema.json",
   "name": "@jive-sh/edge",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "license": "MIT",
   "description": "Jive Cloudflare Edge Workers: declarative webhook.api.jive.sh ingress with D1 outbox and retries, immutable <org-uuid>.org.jive.sh proxy, and periodic npm package indexer.",
@@ -31,6 +31,7 @@
       "organization": "jive-sh",
       "connection": "cloudflare:jd7bbgawdzscjkt4v8ne88b5r98mgeft",
       "deploymentName": "jive-edge",
+      "url": "https://jive-edge.jive-sh.workers.dev/",
       "environments": {
         "Production": {
           "adopt": true

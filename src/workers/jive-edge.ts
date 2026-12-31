@@ -12,6 +12,39 @@ export const OUTBOX_DRAIN_CRON = "* * * * *";
 /** Cron schedule for running the npm package indexer & connector ingress rule sync (every 15 minutes). */
 export const PACKAGE_INDEXER_CRON = "*/15 * * * *";
 
+/** Default `@jive-sh/server` Convex HTTP site origin serving `GET /internal/org-origin`. */
+export const DEFAULT_JIVE_SERVER_ORIGIN = "https://adventurous-viper-740.convex.site";
+
+/** Primary custom hostname for declarative webhook ingress. */
+export const WEBHOOK_CUSTOM_DOMAIN = "webhook.api.jive.sh";
+
+/** Custom hostname alias serving as the proxied CNAME target for `<org-uuid>.org.jive.sh`. */
+export const ORG_PROXY_CUSTOM_DOMAIN = "org-proxy.jive.sh";
+
+const CLOUDFLARE_ZONE_ID_PATTERN = /^[a-f0-9]{32}$/i;
+
+/** Declarative custom-domain configuration for `jive-edge` when an explicit 32-hex Cloudflare zone ID is provided. */
+export interface EdgeCustomDomainConfig {
+  readonly name: string;
+  readonly aliases: string[];
+  readonly zoneId: string;
+}
+
+/** Resolves explicit custom-domain config when a valid 32-hex Cloudflare zone ID is given, avoiding `GET /zones` lookups. */
+export function resolveEdgeCustomDomain(maybeZoneId: Option.Option<string>): Option.Option<EdgeCustomDomainConfig> {
+  return Option.map(
+    Option.filter(
+      Option.map(maybeZoneId, (value) => value.trim()),
+      (value) => CLOUDFLARE_ZONE_ID_PATTERN.test(value),
+    ),
+    (zoneId) => ({
+      name: WEBHOOK_CUSTOM_DOMAIN,
+      aliases: [ORG_PROXY_CUSTOM_DOMAIN],
+      zoneId,
+    }),
+  );
+}
+
 /** Target handler chosen by the unified `jive-edge` Worker for an incoming HTTP request. */
 export type JiveEdgeRouteTarget = "org-proxy" | "health" | "package-indexer" | "webhook-ingress";
 

@@ -23,6 +23,7 @@ describe("alchemy.run.ts Cloudflare stack", () => {
     expect(cloudflare.organization).toEqual(Option.some("jive-sh"));
     expect(cloudflare.connection).toEqual(Option.some("cloudflare:jd7bbgawdzscjkt4v8ne88b5r98mgeft"));
     expect(cloudflare.deploymentName).toEqual(Option.some("jive-edge"));
+    expect(cloudflare.url).toEqual(Option.some("https://jive-edge.jive-sh.workers.dev/"));
     const maybeProdAdopt = Option.flatMap(cloudflare.environments, (envs) => Option.flatMap(Record.get(envs, "Production"), (cfg) => cfg.adopt));
     expect(maybeProdAdopt).toEqual(Option.some(true));
     expect(

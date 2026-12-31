@@ -2,10 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { Option } from "effect";
 import { resolvePackageIndexGithubToken } from "../src/handlers/package-indexer";
 import {
+  DEFAULT_JIVE_SERVER_ORIGIN,
   JIVE_EDGE_HEALTH_BODY,
+  ORG_PROXY_CUSTOM_DOMAIN,
   OUTBOX_DRAIN_CRON,
   PACKAGE_INDEXER_CRON,
+  WEBHOOK_CUSTOM_DOMAIN,
   buildJiveEdgeHealthResponse,
+  resolveEdgeCustomDomain,
   resolveJiveEdgeCronTarget,
   resolveJiveEdgeRoute,
 } from "../src/workers/jive-edge";
@@ -53,5 +57,18 @@ describe("unified jive-edge Worker dispatch", () => {
     expect(resolvePackageIndexGithubToken({ PACKAGE_INDEX_GITHUB_TOKEN: "pat-primary", GITHUB_TOKEN: "pat-legacy" })).toEqual(Option.some("pat-primary"));
     expect(resolvePackageIndexGithubToken({ PACKAGE_INDEX_GITHUB_TOKEN: "   ", GITHUB_TOKEN: "pat-legacy" })).toEqual(Option.some("pat-legacy"));
     expect(resolvePackageIndexGithubToken({ PACKAGE_INDEX_GITHUB_TOKEN: "", GITHUB_TOKEN: "" })).toEqual(Option.none());
+  });
+
+  test("defaults JIVE_SERVER_ORIGIN to the Convex HTTP site and resolves explicit custom-domain zoneId safely", () => {
+    expect(DEFAULT_JIVE_SERVER_ORIGIN).toBe("https://adventurous-viper-740.convex.site");
+    expect(resolveEdgeCustomDomain(Option.none())).toEqual(Option.none());
+    expect(resolveEdgeCustomDomain(Option.some("jive.sh"))).toEqual(Option.none());
+    expect(resolveEdgeCustomDomain(Option.some("  0123456789abcdef0123456789abcdef  "))).toEqual(
+      Option.some({
+        name: WEBHOOK_CUSTOM_DOMAIN,
+        aliases: [ORG_PROXY_CUSTOM_DOMAIN],
+        zoneId: "0123456789abcdef0123456789abcdef",
+      }),
+    );
   });
 });

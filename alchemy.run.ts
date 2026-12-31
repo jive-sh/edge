@@ -1,7 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Config, Effect, Option } from "effect";
 import { createCloudflareStack, registerDiscoveredWorkers } from "jive-abstract-backend-cloudflare";
-import { OUTBOX_DRAIN_CRON, PACKAGE_INDEXER_CRON } from "./src/workers/jive-edge";
+import { DEFAULT_JIVE_SERVER_ORIGIN, OUTBOX_DRAIN_CRON, PACKAGE_INDEXER_CRON, resolveEdgeCustomDomain } from "./src/workers/jive-edge";
 
 export default createCloudflareStack(
   "jive-edge",
@@ -16,8 +16,11 @@ export default createCloudflareStack(
     const maybePackageIndexGithubToken = yield* Config.option(Config.Redacted("PACKAGE_INDEX_GITHUB_TOKEN"));
     const maybeLegacyGithubToken = yield* Config.option(Config.Redacted("GITHUB_TOKEN"));
     const maybeGithubToken = Option.orElse(maybePackageIndexGithubToken, () => maybeLegacyGithubToken);
+    const maybeEdgeZoneId = yield* Config.option(Config.String("EDGE_CLOUDFLARE_ZONE_ID"));
+    const maybeCloudflareZoneId = yield* Config.option(Config.String("CLOUDFLARE_ZONE_ID"));
+    const maybeCustomDomain = resolveEdgeCustomDomain(Option.orElse(maybeEdgeZoneId, () => maybeCloudflareZoneId));
     const orgDomainSuffix = yield* Config.String("ORG_DOMAIN_SUFFIX").pipe(Config.withDefault("org.jive.sh"));
-    const jiveServerOrigin = yield* Config.String("JIVE_SERVER_ORIGIN").pipe(Config.withDefault("https://api.jive.sh"));
+    const jiveServerOrigin = yield* Config.String("JIVE_SERVER_ORIGIN").pipe(Config.withDefault(DEFAULT_JIVE_SERVER_ORIGIN));
     const packageIndexRepo = yield* Config.String("PACKAGE_INDEX_REPO").pipe(Config.withDefault("jive-sh/package-index"));
 
     const workers = yield* registerDiscoveredWorkers({
@@ -28,6 +31,9 @@ export default createCloudflareStack(
         "jive-edge": {
           name: "jive-edge",
           crons: [OUTBOX_DRAIN_CRON, PACKAGE_INDEXER_CRON],
+          // Omit `domain` unless an explicit 32-hex Cloudflare zone ID is configured so Alchemy leaves dashboard-attached
+          // custom domains/routes untouched and never calls `GET /zones` outside `["Workers Scripts Write", "D1 Write"]`.
+          ...(Option.isSome(maybeCustomDomain) ? { domain: maybeCustomDomain.value } : {}),
           env: {
             DB: db,
             ORG_DOMAIN_SUFFIX: orgDomainSuffix,
