@@ -16,6 +16,10 @@ export default createCloudflareStack(
     const maybePackageIndexGithubToken = yield* Config.option(Config.Redacted("PACKAGE_INDEX_GITHUB_TOKEN"));
     const maybeLegacyGithubToken = yield* Config.option(Config.Redacted("GITHUB_TOKEN"));
     const maybeGithubToken = Option.orElse(maybePackageIndexGithubToken, () => maybeLegacyGithubToken);
+    const maybeOutOfBandAlertExpoTokens = yield* Config.option(Config.Redacted("OUT_OF_BAND_ALERT_EXPO_TOKENS"));
+    const maybeOutOfBandAlertExpoAccessToken = yield* Config.option(Config.Redacted("OUT_OF_BAND_ALERT_EXPO_ACCESS_TOKEN"));
+    const maybeOutOfBandAlertExpoUrl = yield* Config.option(Config.String("OUT_OF_BAND_ALERT_EXPO_URL"));
+    const maybeOutOfBandAlertExpoChannelId = yield* Config.option(Config.String("OUT_OF_BAND_ALERT_EXPO_CHANNEL_ID"));
     const maybeEdgeZoneId = yield* Config.option(Config.String("EDGE_CLOUDFLARE_ZONE_ID"));
     const maybeCloudflareZoneId = yield* Config.option(Config.String("CLOUDFLARE_ZONE_ID"));
     const maybeCustomDomain = resolveEdgeCustomDomain(Option.orElse(maybeEdgeZoneId, () => maybeCloudflareZoneId));
@@ -42,6 +46,10 @@ export default createCloudflareStack(
             ...(Option.isSome(maybeRoutesToken) ? { EDGE_ROUTES_TOKEN: maybeRoutesToken.value } : {}),
             ...(Option.isSome(maybeInternalToken) ? { EDGE_INTERNAL_TOKEN: maybeInternalToken.value } : {}),
             ...(Option.isSome(maybeGithubToken) ? { PACKAGE_INDEX_GITHUB_TOKEN: maybeGithubToken.value } : {}),
+            ...(Option.isSome(maybeOutOfBandAlertExpoTokens) ? { OUT_OF_BAND_ALERT_EXPO_TOKENS: maybeOutOfBandAlertExpoTokens.value } : {}),
+            ...(Option.isSome(maybeOutOfBandAlertExpoAccessToken) ? { OUT_OF_BAND_ALERT_EXPO_ACCESS_TOKEN: maybeOutOfBandAlertExpoAccessToken.value } : {}),
+            ...(Option.isSome(maybeOutOfBandAlertExpoUrl) ? { OUT_OF_BAND_ALERT_EXPO_URL: maybeOutOfBandAlertExpoUrl.value } : {}),
+            ...(Option.isSome(maybeOutOfBandAlertExpoChannelId) ? { OUT_OF_BAND_ALERT_EXPO_CHANNEL_ID: maybeOutOfBandAlertExpoChannelId.value } : {}),
           },
         },
       },

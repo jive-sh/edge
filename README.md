@@ -15,13 +15,41 @@ Deploys as a single Cloudflare Worker (`jive-edge`, matching the Jive `deploymen
 - **`package-indexer`** (`*/15 * * * *`):
   - Walks public npm Jive packages (`jive-abstract-*`, `jive-connector-*`, `jive-resource-provider-*`, `jive-agentic-workflow-*`), validates `jive.connector.webhookIngress` descriptors into D1 `connector_ingress_rules`, refreshes declared `ip-allowlist-feed` URLs into D1 `ip_allowlist_cache`, and commits canonical `index.json` to `jive-sh/package-index` only when changed.
 
-## D1 Schema (`migrations/0001_initial.sql`)
+## Out-of-Band Alert Sender (`src/lib/out-of-band-alert.ts`, REQ-13)
+
+Zero-Convex Tier 0 alerting primitive for Cloudflare edge watchdogs (e.g. shared Convex quota/outage alarms):
+
+```ts
+sendOutOfBandAlert(
+  {
+    alertKey,
+    severity, // "info" | "warning" | "critical"
+    title,
+    body,
+    maybeUrl, // Option.Option<string> (https:// only)
+    maybeDedupeWindowSeconds, // Option.Option<number> (defaults to 3600s)
+  },
+  deps,
+) // Effect.Effect<{ readonly delivered: boolean; readonly deduped: boolean }, string>
+```
+
+- **Zero Convex dependency:** never queries Convex or `@jive-sh/server`.
+- **D1-backed atomic deduplication (`migrations/0002_out_of_band_alerts.sql`):** claims `alert_key` atomically with a 60s self-healing lease, suppresses duplicate alerts within `dedupeWindowSeconds`, immediately delivers on severity escalation (`info < warning < critical`), and releases the claim on delivery failure so failed alerts retry without poisoning the dedupe window.
+- **Pluggable transport + bounded retries:** `OutOfBandAlertTransport` ships with `createExpoPushTransport` targeting Expo Push API (`https://exp.host/--/api/v2/push/send`) with bounded exponential backoff + `Retry-After` support for transient failures (5xx, 429, 408, network errors, `MessageRateExceeded`) and fail-fast handling for permanent 4xx / `DeviceNotRegistered` errors.
+- **Worker bindings (optional in `alchemy.run.ts`):**
+  - `OUT_OF_BAND_ALERT_EXPO_TOKENS` (secret): comma- or whitespace-separated Expo push tokens (`ExponentPushToken[...]` / `ExpoPushToken[...]`).
+  - `OUT_OF_BAND_ALERT_EXPO_ACCESS_TOKEN` (secret, optional): Bearer token for Expo Enhanced Push Security.
+  - `OUT_OF_BAND_ALERT_EXPO_URL` (optional): override for Expo Push API URL (default `https://exp.host/--/api/v2/push/send`).
+  - `OUT_OF_BAND_ALERT_EXPO_CHANNEL_ID` (optional): Android notification channel ID (default `sign-in-requests`, matching `jive-sh/app`'s existing `AndroidImportance.MAX` channel).
+
+## D1 Schema (`migrations/0001_initial.sql`, `migrations/0002_out_of_band_alerts.sql`)
 
 - `connector_ingress_rules`
 - `ip_allowlist_cache`
 - `webhook_routes`
 - `webhook_outbox` (indexed on `(status, next_attempt_at)` and `UNIQUE(connector, delivery_id)`)
 - `org_origins`
+- `out_of_band_alerts` (`PRIMARY KEY (alert_key)`, atomic claim lease + deduplication state)
 
 ## Commands
 

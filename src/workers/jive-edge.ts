@@ -4,6 +4,7 @@ import { type OrgProxyWorkerEnv, handleOrgProxyFetch } from "../handlers/org-pro
 import { type PackageIndexerWorkerEnv, handlePackageIndexerFetch, handlePackageIndexerScheduled } from "../handlers/package-indexer";
 import { type WebhookIngressWorkerEnv, handleWebhookIngressFetch, handleWebhookIngressScheduled } from "../handlers/webhook-ingress";
 import { jsonResponse, readNonEmptyEnvString } from "../lib/common";
+import type { OutOfBandAlertWorkerEnv } from "../lib/out-of-band-alert";
 import { DEFAULT_ORG_DOMAIN_SUFFIX } from "../lib/outbox";
 
 /** Cron schedule for draining due rows in the durable webhook outbox (every minute). */
@@ -49,7 +50,7 @@ export function resolveEdgeCustomDomain(maybeZoneId: Option.Option<string>): Opt
 export type JiveEdgeRouteTarget = "org-proxy" | "health" | "package-indexer" | "webhook-ingress";
 
 /** Unified runtime environment bindings provided to the `jive-edge` Cloudflare Worker. */
-export interface JiveEdgeWorkerEnv extends WebhookIngressWorkerEnv, OrgProxyWorkerEnv, PackageIndexerWorkerEnv {}
+export interface JiveEdgeWorkerEnv extends WebhookIngressWorkerEnv, OrgProxyWorkerEnv, PackageIndexerWorkerEnv, OutOfBandAlertWorkerEnv {}
 
 function requestHostname(request: Request): string {
   const rawHost = Option.getOrElse(Option.fromNullOr(request.headers.get("host")), () => new URL(request.url).host);

@@ -86,4 +86,9 @@ describe("alchemy.run.ts Cloudflare stack", () => {
       expect(sql).toContain(`CREATE TABLE IF NOT EXISTS ${table}`);
     }
   });
+
+  test("out-of-band alert D1 migration declares out_of_band_alerts idempotently", () => {
+    const sql = readFileSync(resolve(import.meta.dir, "..", "migrations", "0002_out_of_band_alerts.sql"), "utf8");
+    expect(sql).toContain("CREATE TABLE IF NOT EXISTS out_of_band_alerts");
+  });
 });
