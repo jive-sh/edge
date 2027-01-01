@@ -1,5 +1,6 @@
 import type { ExecutionContext, ScheduledController } from "@cloudflare/workers-types";
 import { Option } from "effect";
+import { handleAlertTargetsFetch, isAlertTargetsRequest } from "../handlers/alert-targets";
 import { type OrgProxyWorkerEnv, handleOrgProxyFetch } from "../handlers/org-proxy";
 import { type PackageIndexerWorkerEnv, handlePackageIndexerFetch, handlePackageIndexerScheduled } from "../handlers/package-indexer";
 import { type WebhookIngressWorkerEnv, handleWebhookIngressFetch, handleWebhookIngressScheduled } from "../handlers/webhook-ingress";
@@ -47,7 +48,7 @@ export function resolveEdgeCustomDomain(maybeZoneId: Option.Option<string>): Opt
 }
 
 /** Target handler chosen by the unified `jive-edge` Worker for an incoming HTTP request. */
-export type JiveEdgeRouteTarget = "org-proxy" | "health" | "package-indexer" | "webhook-ingress";
+export type JiveEdgeRouteTarget = "org-proxy" | "health" | "alert-targets" | "package-indexer" | "webhook-ingress";
 
 /** Unified runtime environment bindings provided to the `jive-edge` Cloudflare Worker. */
 export interface JiveEdgeWorkerEnv extends WebhookIngressWorkerEnv, OrgProxyWorkerEnv, PackageIndexerWorkerEnv, OutOfBandAlertWorkerEnv {}
@@ -74,6 +75,9 @@ export function resolveJiveEdgeRoute(request: Request, orgDomainSuffix: string =
   if (method === "GET" && url.pathname === "/health") {
     return "health";
   }
+  if (isAlertTargetsRequest(request)) {
+    return "alert-targets";
+  }
   if (url.pathname === "/run" || url.pathname === "/indexer/run" || url.pathname === "/indexer/health") {
     return "package-indexer";
   }
@@ -99,7 +103,6 @@ export function buildJiveEdgeHealthResponse(): Response {
   return jsonResponse(JIVE_EDGE_HEALTH_BODY, 200);
 }
 
-/** Dispatches an HTTP request to `org-proxy`, `package-indexer`, or `webhook-ingress`. */
 export async function handleJiveEdgeFetch(request: Request, env: JiveEdgeWorkerEnv, ctx: ExecutionContext): Promise<Response> {
   const orgDomainSuffix = Option.getOrElse(readNonEmptyEnvString(env.ORG_DOMAIN_SUFFIX), () => DEFAULT_ORG_DOMAIN_SUFFIX);
   const target = resolveJiveEdgeRoute(request, orgDomainSuffix);
@@ -108,6 +111,9 @@ export async function handleJiveEdgeFetch(request: Request, env: JiveEdgeWorkerE
   }
   if (target === "health") {
     return buildJiveEdgeHealthResponse();
+  }
+  if (target === "alert-targets") {
+    return handleAlertTargetsFetch(request, env);
   }
   if (target === "package-indexer") {
     return handlePackageIndexerFetch(request, env);

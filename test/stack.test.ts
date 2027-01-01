@@ -87,8 +87,10 @@ describe("alchemy.run.ts Cloudflare stack", () => {
     }
   });
 
-  test("out-of-band alert D1 migration declares out_of_band_alerts idempotently", () => {
+  test("out-of-band alert D1 migration declares owner-scoped claims and targets idempotently", () => {
     const sql = readFileSync(resolve(import.meta.dir, "..", "migrations", "0002_out_of_band_alerts.sql"), "utf8");
-    expect(sql).toContain("CREATE TABLE IF NOT EXISTS out_of_band_alerts");
+    expect(sql).toContain("CREATE TABLE IF NOT EXISTS alert_dedupe");
+    expect(sql).toContain("PRIMARY KEY (owner_account_id, alert_key)");
+    expect(sql).toContain("CREATE TABLE IF NOT EXISTS alert_targets");
   });
 });
