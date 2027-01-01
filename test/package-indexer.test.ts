@@ -169,6 +169,7 @@ describe("package-indexer Worker logic", () => {
           githubApiUrl: DEFAULT_GITHUB_API_URL,
           packageIndexRepo: DEFAULT_PACKAGE_INDEX_REPO,
           maybeGithubToken: Option.some("gh-token-test"),
+          maybeConnectorDeploy: Option.none(),
         }),
       );
 
@@ -215,6 +216,7 @@ describe("package-indexer Worker logic", () => {
           githubApiUrl: DEFAULT_GITHUB_API_URL,
           packageIndexRepo: DEFAULT_PACKAGE_INDEX_REPO,
           maybeGithubToken: Option.some("gh-token-test"),
+          maybeConnectorDeploy: Option.none(),
         }),
       );
       expect(secondRun.indexCommitted).toBe(false);
@@ -232,6 +234,8 @@ describe("package-indexer Worker logic", () => {
             description: "Compute resource provider",
             npmUrl: "https://www.npmjs.com/package/jive-resource-provider-compute",
             hasWebhookIngress: false,
+            maybeRuntime: Option.none(),
+            maybeWorkerDeployment: Option.none(),
           },
           {
             name: "jive-abstract-backend-cloudflare",
@@ -240,6 +244,8 @@ describe("package-indexer Worker logic", () => {
             description: "Cloudflare backend abstract",
             npmUrl: "https://www.npmjs.com/package/jive-abstract-backend-cloudflare",
             hasWebhookIngress: false,
+            maybeRuntime: Option.none(),
+            maybeWorkerDeployment: Option.none(),
           },
         ],
         "2026-01-01T00:00:00.000Z",

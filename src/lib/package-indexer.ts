@@ -1,5 +1,13 @@
 import { Array as Arr, Effect, Option, Predicate, Result, Schema, pipe } from "effect";
 import { type EdgeFetch, base64ToUtf8, utf8ToBase64 } from "./common";
+import {
+  type CloudflareConnectorDeployConfig,
+  type ConnectorRuntimeKind,
+  type IndexedWorkerDeployment,
+  classifyConnectorPackage,
+  readReadyConnectorDeployment,
+  reconcileConnectorWorkerDeployment,
+} from "./connector-deployer";
 import type { EdgeDb } from "./d1";
 import {
   type IpAllowlistFeedVerify,
@@ -41,6 +49,7 @@ const PackageLatestManifestSchema = Schema.Struct({
   version: Schema.NonEmptyString,
   description: Schema.OptionFromOptionalKey(Schema.String),
   jive: Schema.OptionFromOptionalKey(Schema.Unknown),
+  dist: Schema.OptionFromOptionalKey(Schema.Unknown),
 });
 
 const ExistingRuleRowSchema = Schema.Struct({
@@ -66,14 +75,47 @@ export interface IndexedPackageEntry {
   readonly description: string;
   readonly npmUrl: string;
   readonly hasWebhookIngress: boolean;
+  readonly maybeRuntime: Option.Option<ConnectorRuntimeKind>;
+  readonly maybeWorkerDeployment: Option.Option<IndexedWorkerDeployment>;
 }
+
+/** Wire JSON schema of a readiness-verified Cloudflare Worker deployment in `jive-sh/package-index/index.json`. */
+export const SerializedIndexedWorkerDeploymentSchema = Schema.Struct({
+  scriptName: Schema.String,
+  version: Schema.String,
+  entrypoint: Schema.String,
+  deployedAt: Schema.String,
+  dispatchNamespace: Schema.optionalKey(Schema.String),
+});
+export type SerializedIndexedWorkerDeployment = typeof SerializedIndexedWorkerDeploymentSchema.Type;
+
+/** Wire JSON schema of one package entry in `jive-sh/package-index/index.json`. */
+export const SerializedIndexedPackageEntrySchema = Schema.Struct({
+  name: Schema.String,
+  kind: Schema.Literals(["abstraction", "connector", "resource-provider", "workflow"]),
+  version: Schema.String,
+  description: Schema.String,
+  npmUrl: Schema.String,
+  hasWebhookIngress: Schema.Boolean,
+  runtime: Schema.optionalKey(Schema.Literals(["cloudflare-worker", "convex-component"])),
+  workerDeployment: Schema.optionalKey(SerializedIndexedWorkerDeploymentSchema),
+});
+export type SerializedIndexedPackageEntry = typeof SerializedIndexedPackageEntrySchema.Type;
 
 /** Canonical document schema for `jive-sh/package-index/index.json`. */
 export interface CanonicalPackageIndexDocument {
   readonly schemaVersion: 1;
   readonly updatedAt: string;
-  readonly packages: ReadonlyArray<IndexedPackageEntry>;
+  readonly packages: ReadonlyArray<SerializedIndexedPackageEntry>;
 }
+
+const CanonicalWorkerDeploymentComparableSchema = Schema.Struct({
+  scriptName: Schema.String,
+  version: Schema.String,
+  entrypoint: Schema.String,
+  deployedAt: Schema.String,
+  dispatchNamespace: Schema.OptionFromOptionalKey(Schema.String),
+});
 
 const CanonicalComparableSchema = Schema.Struct({
   schemaVersion: Schema.Literal(1),
@@ -85,6 +127,8 @@ const CanonicalComparableSchema = Schema.Struct({
       description: Schema.String,
       npmUrl: Schema.String,
       hasWebhookIngress: Schema.Boolean,
+      runtime: Schema.OptionFromOptionalKey(Schema.Literals(["cloudflare-worker", "convex-component"])),
+      workerDeployment: Schema.OptionFromOptionalKey(CanonicalWorkerDeploymentComparableSchema),
     }),
   ),
 });
@@ -97,6 +141,21 @@ export interface PackageIndexCycleResult {
   readonly invalidDescriptors: ReadonlyArray<{ readonly packageName: string; readonly reason: string }>;
   readonly feedsRefreshed: number;
   readonly feedErrors: ReadonlyArray<{ readonly feedUrl: string; readonly reason: string }>;
+  readonly workersDeployed: ReadonlyArray<{
+    readonly packageName: string;
+    readonly connector: string;
+    readonly scriptName: string;
+    readonly version: string;
+  }>;
+  readonly workersUnchanged: number;
+  readonly workersExcluded: ReadonlyArray<{ readonly packageName: string; readonly reason: string }>;
+  readonly workerDeployErrors: ReadonlyArray<{
+    readonly packageName: string;
+    readonly connector: string;
+    readonly version: string;
+    readonly reason: string;
+  }>;
+  readonly invalidWorkerDescriptors: ReadonlyArray<{ readonly packageName: string; readonly reason: string }>;
   readonly indexCommitted: boolean;
 }
 
@@ -110,6 +169,7 @@ export interface PackageIndexCycleConfig {
   readonly githubApiUrl: string;
   readonly packageIndexRepo: string;
   readonly maybeGithubToken: Option.Option<string>;
+  readonly maybeConnectorDeploy: Option.Option<CloudflareConnectorDeployConfig>;
 }
 
 /** Returns the Jive package kind implied by a public npm package name, or `Option.none()`. */
@@ -235,20 +295,36 @@ function extractRawWebhookIngress(maybeJive: Option.Option<unknown>): Option.Opt
   return Option.fromNullishOr(connectorBlock["webhookIngress"]);
 }
 
+function serializeWorkerDeployment(deployment: IndexedWorkerDeployment): SerializedIndexedWorkerDeployment {
+  return {
+    scriptName: deployment.scriptName,
+    version: deployment.version,
+    entrypoint: deployment.entrypoint,
+    deployedAt: deployment.deployedAt,
+    ...(Option.isSome(deployment.maybeDispatchNamespace) ? { dispatchNamespace: deployment.maybeDispatchNamespace.value } : {}),
+  };
+}
+
+function serializePackageEntry(entry: IndexedPackageEntry): SerializedIndexedPackageEntry {
+  return {
+    name: entry.name,
+    kind: entry.kind,
+    version: entry.version,
+    description: entry.description,
+    npmUrl: entry.npmUrl,
+    hasWebhookIngress: entry.hasWebhookIngress,
+    ...(Option.isSome(entry.maybeRuntime) ? { runtime: entry.maybeRuntime.value } : {}),
+    ...(Option.isSome(entry.maybeWorkerDeployment) ? { workerDeployment: serializeWorkerDeployment(entry.maybeWorkerDeployment.value) } : {}),
+  };
+}
+
 /** Builds a deterministic, sorted JSON string for `jive-sh/package-index/index.json`. */
 export function serializeCanonicalIndexDocument(packages: ReadonlyArray<IndexedPackageEntry>, updatedAtIso: string): string {
   const sorted = [...packages].sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
   const document: CanonicalPackageIndexDocument = {
     schemaVersion: 1,
     updatedAt: updatedAtIso,
-    packages: sorted.map((entry) => ({
-      name: entry.name,
-      kind: entry.kind,
-      version: entry.version,
-      description: entry.description,
-      npmUrl: entry.npmUrl,
-      hasWebhookIngress: entry.hasWebhookIngress,
-    })),
+    packages: sorted.map(serializePackageEntry),
   };
   return `${JSON.stringify(document, (_key, value: unknown) => value, 2)}\n`;
 }
@@ -259,19 +335,32 @@ export function hasPackageIndexChanged(existingJsonText: string, nextPackages: R
   if (Option.isNone(maybeParsed)) {
     return true;
   }
-  const sortedNext = [...nextPackages]
-    .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0))
-    .map((entry) => ({
-      name: entry.name,
-      kind: entry.kind,
-      version: entry.version,
-      description: entry.description,
-      npmUrl: entry.npmUrl,
-      hasWebhookIngress: entry.hasWebhookIngress,
-    }));
+  const existingSerialized: ReadonlyArray<SerializedIndexedPackageEntry> = maybeParsed.value.packages.map((entry) => ({
+    name: entry.name,
+    kind: entry.kind,
+    version: entry.version,
+    description: entry.description,
+    npmUrl: entry.npmUrl,
+    hasWebhookIngress: entry.hasWebhookIngress,
+    ...(Option.isSome(entry.runtime) ? { runtime: entry.runtime.value } : {}),
+    ...(Option.isSome(entry.workerDeployment)
+      ? {
+          workerDeployment: {
+            scriptName: entry.workerDeployment.value.scriptName,
+            version: entry.workerDeployment.value.version,
+            entrypoint: entry.workerDeployment.value.entrypoint,
+            deployedAt: entry.workerDeployment.value.deployedAt,
+            ...(Option.isSome(entry.workerDeployment.value.dispatchNamespace)
+              ? { dispatchNamespace: entry.workerDeployment.value.dispatchNamespace.value }
+              : {}),
+          },
+        }
+      : {}),
+  }));
+  const sortedNext = [...nextPackages].sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0)).map(serializePackageEntry);
   const currentCanonical = JSON.stringify({
     schemaVersion: maybeParsed.value.schemaVersion,
-    packages: maybeParsed.value.packages,
+    packages: existingSerialized,
   });
   const nextCanonical = JSON.stringify({
     schemaVersion: 1,
@@ -444,8 +533,11 @@ function commitIndexIfChanged(input: {
  * 1. Walks npm replication for all Jive package prefixes.
  * 2. Fetches each package's `latest` manifest from `registry.npmjs.org`.
  * 3. Validates any `jive.connector.webhookIngress` via Effect Schema and upserts valid rules into D1 `connector_ingress_rules`.
- * 4. Refreshes all due `ip-allowlist-feed` URLs into D1 `ip_allowlist_cache`.
- * 5. Commits deterministic `index.json` to `jive-sh/package-index` ONLY when content actually differs.
+ * 4. Classifies `jive-connector-*` packages, excluding org-local Convex components (`runtime: "convex-component"` / `auth: "none"`),
+ *    and automatically deploys updated external Cloudflare Worker connectors (verifying private exposure and readiness checks).
+ * 5. Refreshes all due `ip-allowlist-feed` URLs into D1 `ip_allowlist_cache`.
+ * 6. Commits deterministic `index.json` to `jive-sh/package-index` ONLY when content actually differs, recording `workerDeployment`
+ *    strictly for readiness-verified versions.
  */
 export function runPackageIndexCycle(config: PackageIndexCycleConfig): Effect.Effect<PackageIndexCycleResult, string> {
   return Effect.gen(function* () {
@@ -455,6 +547,21 @@ export function runPackageIndexCycle(config: PackageIndexCycleConfig): Effect.Ef
     const indexedPackages: Array<IndexedPackageEntry> = [];
     const invalidDescriptors: Array<{ readonly packageName: string; readonly reason: string }> = [];
     const declaredFeeds: Array<IpAllowlistFeedVerify> = [];
+    const workersDeployed: Array<{
+      readonly packageName: string;
+      readonly connector: string;
+      readonly scriptName: string;
+      readonly version: string;
+    }> = [];
+    const workersExcluded: Array<{ readonly packageName: string; readonly reason: string }> = [];
+    const workerDeployErrors: Array<{
+      readonly packageName: string;
+      readonly connector: string;
+      readonly version: string;
+      readonly reason: string;
+    }> = [];
+    const invalidWorkerDescriptors: Array<{ readonly packageName: string; readonly reason: string }> = [];
+    let workersUnchanged = 0;
     let rulesUpserted = 0;
 
     for (const packageName of names) {
@@ -523,6 +630,71 @@ export function runPackageIndexCycle(config: PackageIndexCycleConfig): Effect.Ef
         }
       }
 
+      let maybeRuntime = Option.none<ConnectorRuntimeKind>();
+      let maybeWorkerDeployment = Option.none<IndexedWorkerDeployment>();
+
+      if (maybeKind.value === "connector") {
+        const classification = classifyConnectorPackage({
+          packageName: manifest.name,
+          maybeJive: manifest.jive,
+          maybeDist: manifest.dist,
+        });
+
+        switch (classification.kind) {
+          case "excluded-convex-component": {
+            maybeRuntime = Option.some("convex-component");
+            workersExcluded.push({ packageName: manifest.name, reason: classification.reason });
+            break;
+          }
+          case "no-worker-manifest": {
+            break;
+          }
+          case "invalid-worker-manifest": {
+            invalidWorkerDescriptors.push({ packageName: manifest.name, reason: classification.reason });
+            maybeWorkerDeployment = yield* readReadyConnectorDeployment(config.db, manifest.name);
+            break;
+          }
+          case "cloudflare-worker": {
+            maybeRuntime = Option.some("cloudflare-worker");
+            if (Option.isSome(config.maybeConnectorDeploy)) {
+              const reconcileResult = yield* reconcileConnectorWorkerDeployment({
+                db: config.db,
+                fetchFn: config.fetchFn,
+                deployConfig: config.maybeConnectorDeploy.value,
+                packageName: manifest.name,
+                version: manifest.version,
+                worker: classification.worker,
+                dist: classification.dist,
+                nowMs: config.nowMs,
+              });
+              if (reconcileResult.outcome === "deployed") {
+                workersDeployed.push({
+                  packageName: manifest.name,
+                  connector: classification.worker.connector,
+                  scriptName: reconcileResult.deployment.scriptName,
+                  version: reconcileResult.deployment.version,
+                });
+                maybeWorkerDeployment = Option.some(reconcileResult.deployment);
+              } else if (reconcileResult.outcome === "unchanged") {
+                workersUnchanged++;
+                maybeWorkerDeployment = Option.some(reconcileResult.deployment);
+              } else {
+                workerDeployErrors.push({
+                  packageName: manifest.name,
+                  connector: classification.worker.connector,
+                  version: manifest.version,
+                  reason: reconcileResult.reason,
+                });
+                maybeWorkerDeployment = reconcileResult.maybePreviousDeployment;
+              }
+            } else {
+              maybeWorkerDeployment = yield* readReadyConnectorDeployment(config.db, manifest.name);
+            }
+            break;
+          }
+        }
+      }
+
       indexedPackages.push({
         name: manifest.name,
         kind: maybeKind.value,
@@ -530,6 +702,8 @@ export function runPackageIndexCycle(config: PackageIndexCycleConfig): Effect.Ef
         description: Option.getOrElse(manifest.description, () => ""),
         npmUrl: `https://www.npmjs.com/package/${encodeURIComponent(manifest.name)}`,
         hasWebhookIngress: hasValidIngress,
+        maybeRuntime,
+        maybeWorkerDeployment,
       });
     }
 
@@ -571,6 +745,11 @@ export function runPackageIndexCycle(config: PackageIndexCycleConfig): Effect.Ef
       invalidDescriptors,
       feedsRefreshed: feedSync.refreshed,
       feedErrors: feedSync.errors,
+      workersDeployed,
+      workersUnchanged,
+      workersExcluded,
+      workerDeployErrors,
+      invalidWorkerDescriptors,
       indexCommitted,
     };
   });

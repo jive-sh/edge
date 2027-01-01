@@ -80,10 +80,13 @@ describe("alchemy.run.ts Cloudflare stack", () => {
     expect(planned.resources.map((resource) => resource.fqn).sort()).toEqual(["EdgeDb", "JiveEdge"]);
   });
 
-  test("initial D1 migration declares all five edge tables idempotently", () => {
-    const sql = readFileSync(resolve(import.meta.dir, "..", "migrations", "0001_initial.sql"), "utf8");
+  test("D1 migrations declare all edge tables idempotently", () => {
+    const initialSql = readFileSync(resolve(import.meta.dir, "..", "migrations", "0001_initial.sql"), "utf8");
     for (const table of ["connector_ingress_rules", "ip_allowlist_cache", "webhook_routes", "webhook_outbox", "org_origins"]) {
-      expect(sql).toContain(`CREATE TABLE IF NOT EXISTS ${table}`);
+      expect(initialSql).toContain(`CREATE TABLE IF NOT EXISTS ${table}`);
     }
+
+    const deploySql = readFileSync(resolve(import.meta.dir, "..", "migrations", "0002_connector_worker_deployments.sql"), "utf8");
+    expect(deploySql).toContain("CREATE TABLE IF NOT EXISTS connector_worker_deployments");
   });
 });

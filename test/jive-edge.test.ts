@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Option } from "effect";
-import { resolvePackageIndexGithubToken } from "../src/handlers/package-indexer";
+import { resolveConnectorDeployConfig, resolvePackageIndexGithubToken } from "../src/handlers/package-indexer";
+import { DEFAULT_CLOUDFLARE_API_URL, DEFAULT_CONNECTOR_GATEWAY_SERVICE } from "../src/lib/connector-deployer";
 import {
   DEFAULT_JIVE_SERVER_ORIGIN,
   JIVE_EDGE_HEALTH_BODY,
@@ -57,6 +58,48 @@ describe("unified jive-edge Worker dispatch", () => {
     expect(resolvePackageIndexGithubToken({ PACKAGE_INDEX_GITHUB_TOKEN: "pat-primary", GITHUB_TOKEN: "pat-legacy" })).toEqual(Option.some("pat-primary"));
     expect(resolvePackageIndexGithubToken({ PACKAGE_INDEX_GITHUB_TOKEN: "   ", GITHUB_TOKEN: "pat-legacy" })).toEqual(Option.some("pat-legacy"));
     expect(resolvePackageIndexGithubToken({ PACKAGE_INDEX_GITHUB_TOKEN: "", GITHUB_TOKEN: "" })).toEqual(Option.none());
+  });
+
+  test("resolves Cloudflare connector deploy configuration only when account ID and API token are set", () => {
+    const stubFetch = () => Promise.resolve(new Response("ok", { status: 200 }));
+    const maybeMissingConfig = resolveConnectorDeployConfig(
+      {
+        CLOUDFLARE_ACCOUNT_ID: "",
+        CLOUDFLARE_API_TOKEN: "cf-token",
+        CLOUDFLARE_API_URL: "",
+        CONNECTOR_DISPATCH_NAMESPACE: "",
+        CONNECTOR_GATEWAY_SERVICE: "",
+        CONNECTOR_GATEWAY_READINESS_URL: "",
+        CONNECTOR_SECRETS_DB_ID: "",
+        EDGE_INTERNAL_TOKEN: "",
+      },
+      stubFetch,
+    );
+    expect(maybeMissingConfig).toEqual(Option.none());
+
+    const maybeResolved = resolveConnectorDeployConfig(
+      {
+        CLOUDFLARE_ACCOUNT_ID: "acct-123",
+        CLOUDFLARE_API_TOKEN: "cf-token-abc",
+        CLOUDFLARE_API_URL: "",
+        CONNECTOR_DISPATCH_NAMESPACE: "jive-connectors",
+        CONNECTOR_GATEWAY_SERVICE: "",
+        CONNECTOR_GATEWAY_READINESS_URL: "https://gateway.internal.jive.sh/internal/readiness",
+        CONNECTOR_SECRETS_DB_ID: "db-secrets-1",
+        EDGE_INTERNAL_TOKEN: "internal-tok",
+      },
+      stubFetch,
+    );
+    expect(Option.isSome(maybeResolved)).toBe(true);
+    if (Option.isSome(maybeResolved)) {
+      expect(maybeResolved.value.accountId).toBe("acct-123");
+      expect(maybeResolved.value.apiBaseUrl).toBe(DEFAULT_CLOUDFLARE_API_URL);
+      expect(maybeResolved.value.maybeDispatchNamespace).toEqual(Option.some("jive-connectors"));
+      expect(maybeResolved.value.maybeGatewayServiceName).toEqual(Option.some(DEFAULT_CONNECTOR_GATEWAY_SERVICE));
+      expect(maybeResolved.value.maybeConnectorSecretsDbId).toEqual(Option.some("db-secrets-1"));
+      expect(Option.isSome(maybeResolved.value.maybeReadinessProbe)).toBe(true);
+      expect(maybeResolved.value.allowedTarballHosts).toEqual(["registry.npmjs.org"]);
+    }
   });
 
   test("defaults JIVE_SERVER_ORIGIN to the Convex HTTP site and resolves explicit custom-domain zoneId safely", () => {

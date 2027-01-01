@@ -16,6 +16,13 @@ export default createCloudflareStack(
     const maybePackageIndexGithubToken = yield* Config.option(Config.Redacted("PACKAGE_INDEX_GITHUB_TOKEN"));
     const maybeLegacyGithubToken = yield* Config.option(Config.Redacted("GITHUB_TOKEN"));
     const maybeGithubToken = Option.orElse(maybePackageIndexGithubToken, () => maybeLegacyGithubToken);
+    const maybeCloudflareAccountId = yield* Config.option(Config.String("CLOUDFLARE_ACCOUNT_ID"));
+    const maybeCloudflareApiToken = yield* Config.option(Config.Redacted("CLOUDFLARE_API_TOKEN"));
+    const maybeCloudflareApiUrl = yield* Config.option(Config.String("CLOUDFLARE_API_URL"));
+    const maybeConnectorDispatchNamespace = yield* Config.option(Config.String("CONNECTOR_DISPATCH_NAMESPACE"));
+    const maybeConnectorGatewayService = yield* Config.option(Config.String("CONNECTOR_GATEWAY_SERVICE"));
+    const maybeConnectorGatewayReadinessUrl = yield* Config.option(Config.String("CONNECTOR_GATEWAY_READINESS_URL"));
+    const maybeConnectorSecretsDbId = yield* Config.option(Config.String("CONNECTOR_SECRETS_DB_ID"));
     const maybeEdgeZoneId = yield* Config.option(Config.String("EDGE_CLOUDFLARE_ZONE_ID"));
     const maybeCloudflareZoneId = yield* Config.option(Config.String("CLOUDFLARE_ZONE_ID"));
     const maybeCustomDomain = resolveEdgeCustomDomain(Option.orElse(maybeEdgeZoneId, () => maybeCloudflareZoneId));
@@ -42,6 +49,13 @@ export default createCloudflareStack(
             ...(Option.isSome(maybeRoutesToken) ? { EDGE_ROUTES_TOKEN: maybeRoutesToken.value } : {}),
             ...(Option.isSome(maybeInternalToken) ? { EDGE_INTERNAL_TOKEN: maybeInternalToken.value } : {}),
             ...(Option.isSome(maybeGithubToken) ? { PACKAGE_INDEX_GITHUB_TOKEN: maybeGithubToken.value } : {}),
+            ...(Option.isSome(maybeCloudflareAccountId) ? { CLOUDFLARE_ACCOUNT_ID: maybeCloudflareAccountId.value } : {}),
+            ...(Option.isSome(maybeCloudflareApiToken) ? { CLOUDFLARE_API_TOKEN: maybeCloudflareApiToken.value } : {}),
+            ...(Option.isSome(maybeCloudflareApiUrl) ? { CLOUDFLARE_API_URL: maybeCloudflareApiUrl.value } : {}),
+            ...(Option.isSome(maybeConnectorDispatchNamespace) ? { CONNECTOR_DISPATCH_NAMESPACE: maybeConnectorDispatchNamespace.value } : {}),
+            ...(Option.isSome(maybeConnectorGatewayService) ? { CONNECTOR_GATEWAY_SERVICE: maybeConnectorGatewayService.value } : {}),
+            ...(Option.isSome(maybeConnectorGatewayReadinessUrl) ? { CONNECTOR_GATEWAY_READINESS_URL: maybeConnectorGatewayReadinessUrl.value } : {}),
+            ...(Option.isSome(maybeConnectorSecretsDbId) ? { CONNECTOR_SECRETS_DB_ID: maybeConnectorSecretsDbId.value } : {}),
           },
         },
       },
