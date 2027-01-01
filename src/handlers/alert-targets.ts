@@ -7,6 +7,8 @@ import { AlertOwner, ExpoPushToken } from "../lib/out-of-band-alert";
 
 const Target = Schema.Struct({ ownerAccountId: AlertOwner, expoPushToken: ExpoPushToken, revision: Schema.Int.check(Schema.isGreaterThan(0)) });
 const Registration = Schema.Struct({ ...Target.fields, expiresAtMs: Schema.Int });
+const decodeRegistration = Schema.decodeUnknownOption(Schema.fromJsonString(Registration), { onExcessProperty: "error" });
+const decodeTarget = Schema.decodeUnknownOption(Schema.fromJsonString(Target), { onExcessProperty: "error" });
 
 interface AlertTargetsSyncConfig {
   readonly db: EdgeDb;
@@ -31,14 +33,14 @@ export function handleAlertTargetsRequest(request: Request, config: AlertTargets
       return jsonResponse({ error: "Unauthorized" }, 401);
     }
 
-    const body = yield* Effect.result(HttpServerRequest.fromWeb(request).json);
+    const body = yield* Effect.result(HttpServerRequest.fromWeb(request).text);
     if (Result.isFailure(body)) {
       return jsonResponse({ error: "Invalid JSON body" }, 400);
     }
 
     const nowMs = config.nowMs();
     if (request.method === "PUT") {
-      const maybeRegistration = Schema.decodeUnknownOption(Registration, { onExcessProperty: "error" })(body.success);
+      const maybeRegistration = decodeRegistration(body.success);
       if (Option.isNone(maybeRegistration) || maybeRegistration.value.expiresAtMs <= nowMs) {
         return jsonResponse({ error: "A current phone registration and owner are required" }, 400);
       }
@@ -70,7 +72,7 @@ export function handleAlertTargetsRequest(request: Request, config: AlertTargets
       return jsonResponse({ ok: true }, 200);
     }
 
-    const maybeTarget = Schema.decodeUnknownOption(Target, { onExcessProperty: "error" })(body.success);
+    const maybeTarget = decodeTarget(body.success);
     if (Option.isNone(maybeTarget)) {
       return jsonResponse({ error: "The phone registration and owner are required" }, 400);
     }

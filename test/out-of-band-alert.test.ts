@@ -479,7 +479,8 @@ describe("out-of-band alert sender (REQ-13)", () => {
       expect(Option.isSome(maybeFirstRequest)).toBe(true);
       if (Option.isSome(maybeFirstRequest)) {
         expect(maybeFirstRequest.value.url).toBe(DEFAULT_EXPO_PUSH_URL);
-        expect(maybeFirstRequest.value.headers.get("authorization")).toBe(`Bearer ${TEST_EXPO_ACCESS_TOKEN}`);
+        const maybeAuthorization = Option.fromNullOr(maybeFirstRequest.value.headers.get("authorization"));
+        expect(maybeAuthorization).toEqual(Option.some(`Bearer ${TEST_EXPO_ACCESS_TOKEN}`));
         const messages = Schema.decodeUnknownSync(ExpoRequestPayloadSchema)(await maybeFirstRequest.value.text());
         expect(messages.length).toBe(2);
         const maybeFirstMsg = Option.fromUndefinedOr(messages[0]);
