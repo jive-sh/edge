@@ -1,11 +1,14 @@
 import { Database } from "bun:sqlite";
 import { Effect, Option, Schema, pipe } from "effect";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import type { EdgeDb, SqlExecuteResult, SqlParam } from "../../src/lib/d1";
 
-const INITIAL_MIGRATION_PATH = resolve(import.meta.dir, "..", "..", "migrations", "0001_initial.sql");
-const INITIAL_MIGRATION_SQL = readFileSync(INITIAL_MIGRATION_PATH, "utf8");
+const MIGRATIONS_DIR = resolve(import.meta.dir, "..", "..", "migrations");
+const MIGRATION_SQL_FILES: ReadonlyArray<string> = readdirSync(MIGRATIONS_DIR)
+  .filter((name) => name.endsWith(".sql"))
+  .sort()
+  .map((name) => readFileSync(resolve(MIGRATIONS_DIR, name), "utf8"));
 
 export interface TestSqliteEdgeDb {
   readonly db: EdgeDb;
@@ -13,10 +16,12 @@ export interface TestSqliteEdgeDb {
   readonly close: () => void;
 }
 
-/** Creates an isolated in-memory SQLite database initialized with `migrations/0001_initial.sql`. */
+/** Creates an isolated in-memory SQLite database initialized with all `migrations/*.sql` files in order. */
 export function createTestEdgeDb(): TestSqliteEdgeDb {
   const sqlite = new Database(":memory:");
-  sqlite.exec(INITIAL_MIGRATION_SQL);
+  for (const migrationSql of MIGRATION_SQL_FILES) {
+    sqlite.exec(migrationSql);
+  }
 
   const decodeRow = <A>(row: unknown, schema: Schema.Decoder<A, never>, sql: string): Effect.Effect<A, string> =>
     pipe(
