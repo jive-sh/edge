@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS alert_targets (
   expo_push_token TEXT PRIMARY KEY NOT NULL,
   owner_account_id TEXT NOT NULL,
   revision INTEGER NOT NULL CHECK (revision > 0),
+  -- A withdrawal can arrive before that owner's registration, while a different owner is still active.
+  revoked_through INTEGER NOT NULL DEFAULT 0 CHECK (revoked_through >= 0),
   expires_at_ms INTEGER NOT NULL
 );
 

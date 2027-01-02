@@ -55,7 +55,7 @@ export function handleAlertTargetsRequest(request: Request, config: AlertTargets
              revision = excluded.revision,
              expires_at_ms = excluded.expires_at_ms
            WHERE (alert_targets.owner_account_id = excluded.owner_account_id OR alert_targets.expires_at_ms <= ?)
-             AND (excluded.revision > alert_targets.revision OR (
+             AND (excluded.revision > MAX(alert_targets.revision, alert_targets.revoked_through) OR (
                excluded.revision = alert_targets.revision
                AND excluded.owner_account_id = alert_targets.owner_account_id
                AND excluded.expires_at_ms = alert_targets.expires_at_ms
@@ -77,13 +77,20 @@ export function handleAlertTargetsRequest(request: Request, config: AlertTargets
       return jsonResponse({ error: "The phone registration and owner are required" }, 400);
     }
     const { ownerAccountId, expoPushToken, revision } = maybeTarget.value;
+    // Keep withdrawals ordered across owners without changing another owner's active registration.
+    // Decide which registration to expire using its own revision, even if a later withdrawal arrived first.
     const revoked = yield* Effect.result(
       config.db.execute(
-        `INSERT INTO alert_targets (expo_push_token, owner_account_id, revision, expires_at_ms)
-         VALUES (?, ?, ?, 0)
-         ON CONFLICT (expo_push_token) DO UPDATE SET revision = excluded.revision, expires_at_ms = 0
-         WHERE alert_targets.owner_account_id = excluded.owner_account_id AND excluded.revision >= alert_targets.revision`,
-        [expoPushToken, ownerAccountId, revision],
+        `INSERT INTO alert_targets (expo_push_token, owner_account_id, revision, expires_at_ms, revoked_through)
+         VALUES (?, ?, ?, 0, ?)
+         ON CONFLICT (expo_push_token) DO UPDATE SET
+           revoked_through = MAX(alert_targets.revoked_through, excluded.revoked_through),
+           expires_at_ms = CASE
+             WHEN alert_targets.owner_account_id = excluded.owner_account_id
+               AND alert_targets.revision <= excluded.revoked_through THEN 0
+             ELSE alert_targets.expires_at_ms
+           END`,
+        [expoPushToken, ownerAccountId, revision, revision],
       ),
     );
     if (Result.isFailure(revoked)) {

@@ -678,6 +678,70 @@ describe("owner phone registrations", () => {
     expect(recipients).toEqual([TEST_TOKEN_PRIMARY, TEST_TOKEN_SECONDARY]);
   });
 
+  withAlertDb("orders withdrawals across owners while preserving the active phone and its own withdrawal", function* (db) {
+    const nowMs = () => BASE_TIME_MS;
+    const config = { db, nowMs, maybeEdgeInternalToken: Option.some(syncToken) };
+    const sync = (method: "PUT" | "DELETE", value: unknown) => handleAlertTargetsRequest(syncRequest(method, value), config);
+    const next = { ...phone, ownerAccountId: "owner-b", revision: 4 };
+    const nextAlert = { ...alert, ownerAccountId: next.ownerAccountId };
+    const newer = { ...next, expiresAtMs: registration.expiresAtMs, revision: 5 };
+    const requests: Array<Request> = [];
+    const client = expoClient((request) => {
+      requests.push(request);
+      return Response.json({ data: [{ status: "ok" }] });
+    });
+    const env = { ...emptyEnv, OUT_OF_BAND_ALERT_OWNER_ACCOUNT_ID: next.ownerAccountId, OUT_OF_BAND_ALERT_EXPO_TOKENS: TEST_TOKEN_PRIMARY };
+    const transport = createOutOfBandAlertTransportFromEnv({ db, env, client, nowMs });
+    const deps = makeDeps({ db, transport, getNowMs: nowMs, maybeOnSleep: Option.none() });
+
+    expect((yield* sync("PUT", registration)).status).toBe(200);
+    for (const revision of [4, 4, 3]) {
+      expect((yield* sync("DELETE", { ...next, revision })).status).toBe(200);
+    }
+    expect((yield* sync("PUT", registration)).status).toBe(200);
+    expect((yield* sync("PUT", { ...registration, expiresAtMs: registration.expiresAtMs + 1 })).status).toBe(409);
+    expect((yield* sync("PUT", newer)).status).toBe(409);
+    expect(Result.isFailure(yield* Effect.result(sendOutOfBandAlert(nextAlert, deps)))).toBe(true);
+    expect((yield* sendOutOfBandAlert(alert, deps)).delivered).toBe(true);
+    expect(requests).toHaveLength(1);
+
+    // The current owner's withdrawal can be older than the next owner's withdrawal.
+    expect((yield* sync("DELETE", { ...phone, revision: 2 })).status).toBe(200);
+    for (const revision of [3, 4]) {
+      expect((yield* sync("PUT", { ...newer, revision })).status).toBe(409);
+    }
+    expect(Result.isFailure(yield* Effect.result(sendOutOfBandAlert({ ...alert, alertKey: "after-withdrawal" }, deps)))).toBe(true);
+    expect(Result.isFailure(yield* Effect.result(sendOutOfBandAlert(nextAlert, deps)))).toBe(true);
+    expect(requests).toHaveLength(1);
+
+    expect((yield* sync("PUT", newer)).status).toBe(200);
+    for (const stale of [phone, next]) {
+      expect((yield* sync("DELETE", stale)).status).toBe(200);
+    }
+    expect((yield* sendOutOfBandAlert(nextAlert, deps)).delivered).toBe(true);
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      const text = yield* Effect.orDie(HttpServerRequest.fromWeb(request).text);
+      expect(Schema.decodeUnknownSync(ExpoRequestPayloadSchema)(text).map((message) => message.to)).toEqual([TEST_TOKEN_PRIMARY]);
+    }
+  });
+
+  withAlertDb("retains a withdrawal through expiry and a change of owner", function* (db) {
+    let now = BASE_TIME_MS;
+    const config = { db, nowMs: () => now, maybeEdgeInternalToken: Option.some(syncToken) };
+    const sync = (method: "PUT" | "DELETE", value: unknown) => handleAlertTargetsRequest(syncRequest(method, value), config);
+    const next = { ...phone, ownerAccountId: "owner-b", revision: 3 };
+    expect((yield* sync("PUT", registration)).status).toBe(200);
+    expect((yield* sync("DELETE", next)).status).toBe(200);
+    now = registration.expiresAtMs;
+    const renewed = { ...next, expiresAtMs: now + 60_000 };
+    expect((yield* sync("PUT", renewed)).status).toBe(409);
+    expect((yield* sync("PUT", { ...renewed, revision: 4 })).status).toBe(200);
+    expect((yield* sync("DELETE", { ...next, revision: 4 })).status).toBe(200);
+    expect((yield* sync("PUT", { ...renewed, revision: 4 })).status).toBe(409);
+    expect((yield* sync("PUT", { ...renewed, ownerAccountId: phone.ownerAccountId, revision: 5 })).status).toBe(200);
+  });
+
   withAlertDb("requires an explicit bootstrap owner and never restores a revoked phone from a stale secret", function* (db) {
     const nowMs = () => BASE_TIME_MS;
     const config = { db, nowMs, maybeEdgeInternalToken: Option.some(syncToken) };

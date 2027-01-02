@@ -46,7 +46,7 @@ The server must verify the account and phone before syncing. Both operations use
 Include `ownerAccountId`, `expoPushToken` and a positive integer `revision` in both requests. The server must increase the revision for each new registration or renewal of a token, including when the owner changes.
 
 - `PUT` also requires `expiresAtMs` (a future Unix timestamp in milliseconds). Renew before expiry. A stale revision or another owner's active registration returns HTTP 409. Repeating an identical active registration succeeds.
-- `DELETE` revokes the specified owner's registration at that revision or earlier. D1 keeps the revision with expiry zero so a delayed registration or an old bootstrap secret cannot restore access.
+- `DELETE` revokes the specified owner's registration at that revision or earlier. D1 remembers the highest withdrawal revision for the token, even when a different owner is still active. Only the specified owner's matching or older registration expires. New registrations and renewals must exceed both the last registration and the highest withdrawal revision.
 
 The Worker checks registrations on every attempt. The server-side sync caller and the watchdog schedule are separate from this sender.
 
